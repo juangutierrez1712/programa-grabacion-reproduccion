@@ -1,0 +1,493 @@
+"""Explorador de archivos + listas de reproducción + tabla de pistas.
+
+La perilla BROWSE del controlador navega el panel que tiene el "foco de
+navegación" (borde verde):
+  * Girar: subir/bajar en el panel activo.
+  * Pulsar: entrar (carpeta o lista -> muestra sus pistas y pasa el foco a las pistas;
+    desde las pistas vuelve al panel de origen).
+  * SHIFT + pulsar: alternar entre Explorador y Listas.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtGui import QCursor
+from PySide6.QtCore import QDir, QMimeData, QModelIndex, Qt, QTimer, QUrl, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QFileSystemModel, QHBoxLayout, QHeaderView,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMenu, QMessageBox, QPushButton, QSplitter, QTableWidget,
+                               QTableWidgetItem, QTreeView, QVBoxLayout, QWidget, QFileDialog)
+
+from ..library.scanner import fmt_time, list_folder, track_info
+from ..library.store import LibraryStore
+from ..player.decoder import is_audio
+from .theme import set_prop
+
+PL_ROLE = Qt.UserRole + 1
+
+
+class TrackTable(QTableWidget):
+    files_dropped = Signal(list)
+
+    def __init__(self):
+        super().__init__(0, 4)
+        self.setHorizontalHeaderLabels(["#", "Título", "Artista", "Duración"])
+        self.verticalHeader().setVisible(False)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setAlternatingRowColors(True)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        h = self.horizontalHeader()
+        h.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        h.setSectionResizeMode(1, QHeaderView.Stretch)
+        h.setSectionResizeMode(2, QHeaderView.Stretch)
+        h.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+
+    def selected_paths(self) -> list[str]:
+        rows = sorted({i.row() for i in self.selectedIndexes()})
+        return [self.item(r, 1).data(Qt.UserRole) for r in rows if self.item(r, 1)]
+
+    def mimeData(self, items):
+        md = QMimeData()
+        md.setUrls([QUrl.fromLocalFile(p) for p in self.selected_paths()])
+        return md
+
+    def mimeTypes(self):
+        return ["text/uri-list"]
+
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls() and ev.source() is not self:
+            ev.acceptProposedAction()
+
+    def dragMoveEvent(self, ev):
+        if ev.mimeData().hasUrls() and ev.source() is not self:
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        paths = []
+        for u in ev.mimeData().urls():
+            p = u.toLocalFile()
+            if Path(p).is_dir():
+                paths += list_folder(p, recursive=True)
+            elif is_audio(p):
+                paths.append(p)
+        if paths:
+            self.files_dropped.emit(paths)
+        ev.acceptProposedAction()
+
+
+class PlaylistList(QListWidget):
+    tracks_dropped = Signal(str, list)   # playlist id, rutas
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DropOnly)
+
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls():
+            ev.acceptProposedAction()
+
+    def dragMoveEvent(self, ev):
+        item = self.itemAt(ev.position().toPoint())
+        if ev.mimeData().hasUrls() and item is not None:
+            self.setCurrentItem(item)
+            ev.acceptProposedAction()
+        else:
+            ev.ignore()
+
+    def dropEvent(self, ev):
+        item = self.itemAt(ev.position().toPoint())
+        if item is None:
+            return
+        paths = []
+        for u in ev.mimeData().urls():
+            p = u.toLocalFile()
+            if Path(p).is_dir():
+                paths += list_folder(p, recursive=True)
+            elif is_audio(p):
+                paths.append(p)
+        if paths:
+            self.tracks_dropped.emit(item.data(PL_ROLE), paths)
+        ev.acceptProposedAction()
+
+
+class LibraryPanel(QWidget):
+    load_requested = Signal(int, str)   # deck, ruta
+    status_message = Signal(str)
+
+    FOCUS_TREE, FOCUS_PLAYLISTS, FOCUS_TRACKS = 0, 1, 2
+
+    def __init__(self, store: LibraryStore, start_folder: str, parent=None):
+        super().__init__(parent)
+        self.store = store
+        self.source: tuple[str, str] = ("folder", start_folder)
+        self.focus = self.FOCUS_TREE
+        self._last_source_focus = self.FOCUS_TREE
+        self._all_paths: list[str] = []
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        split = QSplitter(Qt.Horizontal)
+        root.addWidget(split)
+
+        # --- izquierda: explorador + listas
+        left = QSplitter(Qt.Vertical)
+        tree_box = QWidget()
+        tl = QVBoxLayout(tree_box)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addWidget(QLabel("EXPLORADOR DE ARCHIVOS"))
+        self.fs = QFileSystemModel(self)
+        self.fs.setRootPath("")
+        self.fs.setFilter(QDir.AllDirs | QDir.NoDotAndDotDot | QDir.Drives)
+        self.tree = QTreeView()
+        self.tree.setModel(self.fs)
+        for c in (1, 2, 3):
+            self.tree.hideColumn(c)
+        self.tree.setHeaderHidden(True)
+        self.tree.setDragEnabled(True)
+        self.tree.setDragDropMode(QAbstractItemView.DragOnly)
+        self.tree.setCurrentIndex(self.fs.index(start_folder))
+        self.tree.scrollTo(self.fs.index(start_folder))
+        self.tree.expand(self.fs.index(start_folder))
+        self._folder_timer = QTimer(self, singleShot=True, interval=250)
+        self._folder_timer.timeout.connect(self._show_current_folder)
+        self.tree.selectionModel().currentChanged.connect(lambda *_: self._folder_timer.start())
+        self.tree.clicked.connect(lambda *_: self.set_focus(self.FOCUS_TREE))
+        tl.addWidget(self.tree)
+        left.addWidget(tree_box)
+
+        pl_box = QWidget()
+        pl = QVBoxLayout(pl_box)
+        pl.setContentsMargins(0, 0, 0, 0)
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("LISTAS DE REPRODUCCIÓN"), 1)
+        for text, tip, fn in (("+", "Nueva lista", self.new_playlist), ("✎", "Renombrar", self.rename_playlist),
+                              ("\U0001F5D1", "Eliminar lista", self.delete_playlist)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setFixedWidth(34)
+            b.clicked.connect(fn)
+            hdr.addWidget(b)
+        pl.addLayout(hdr)
+        self.playlists = PlaylistList()
+        self.playlists.itemClicked.connect(lambda it: (self.open_playlist(it.data(PL_ROLE)), self.set_focus(self.FOCUS_PLAYLISTS)))
+        self.playlists.itemDoubleClicked.connect(lambda it: self.rename_playlist())
+        self.playlists.tracks_dropped.connect(self._add_to_playlist)
+        pl.addWidget(self.playlists)
+        left.addWidget(pl_box)
+        split.addWidget(left)
+
+        # --- derecha: pistas
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        top = QHBoxLayout()
+        self.source_label = QLabel("")
+        self.source_label.setProperty("class", "title")
+        top.addWidget(self.source_label, 1)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Buscar…")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._apply_filter)
+        top.addWidget(self.search)
+        rl.addLayout(top)
+        self.tracks = TrackTable()
+        self.tracks.doubleClicked.connect(lambda idx: self._load_row(idx.row(), None))
+        self.tracks.clicked.connect(lambda *_: self.set_focus(self.FOCUS_TRACKS))
+        self.tracks.files_dropped.connect(self._files_dropped_on_tracks)
+        self.tracks.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tracks.customContextMenuRequested.connect(self._track_menu)
+        rl.addWidget(self.tracks)
+        btns = QHBoxLayout()
+        for text, fn in (("Cargar en A", lambda: self.load_selected(0)), ("Cargar en B", lambda: self.load_selected(1)),
+                         ("Agregar a lista…", self._add_selected_menu), ("Agregar archivos…", self._add_files_dialog)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            btns.addWidget(b)
+        btns.addStretch(1)
+        self.up_btn = QPushButton("▲")
+        self.down_btn = QPushButton("▼")
+        self.rm_btn = QPushButton("Quitar de la lista")
+        self.up_btn.clicked.connect(lambda: self._move_selected(-1))
+        self.down_btn.clicked.connect(lambda: self._move_selected(1))
+        self.rm_btn.clicked.connect(self._remove_selected)
+        for b in (self.up_btn, self.down_btn, self.rm_btn):
+            btns.addWidget(b)
+        rl.addLayout(btns)
+        split.addWidget(right)
+        split.setSizes([330, 800])
+        left.setSizes([400, 220])
+
+        self.reload_playlists()
+        self._show_folder(start_folder)
+        self.set_focus(self.FOCUS_TREE)
+
+    # ------------------------------------------------------------------ foco de navegación
+    def _focus_widgets(self):
+        return [self.tree, self.playlists, self.tracks]
+
+    def set_focus(self, which: int) -> None:
+        self.focus = which
+        if which != self.FOCUS_TRACKS:
+            self._last_source_focus = which
+        for i, w in enumerate(self._focus_widgets()):
+            set_prop(w, "browseFocus", "true" if i == which else "false")
+
+    def browse_turn(self, delta: int) -> None:
+        steps = int(delta)
+        if self.focus == self.FOCUS_TREE:
+            idx = self.tree.currentIndex()
+            if not idx.isValid():
+                idx = self.fs.index(0, 0, QModelIndex())
+            for _ in range(abs(steps)):
+                nxt = self.tree.indexBelow(idx) if steps > 0 else self.tree.indexAbove(idx)
+                if not nxt.isValid():
+                    break
+                idx = nxt
+            self.tree.setCurrentIndex(idx)
+            self.tree.scrollTo(idx)
+        else:
+            w = self.playlists if self.focus == self.FOCUS_PLAYLISTS else self.tracks
+            count = w.count() if isinstance(w, QListWidget) else w.rowCount()
+            if count == 0:
+                return
+            row = w.currentRow()
+            row = max(0, min(count - 1, (row if row >= 0 else -1 if steps > 0 else count) + steps))
+            if isinstance(w, QListWidget):
+                w.setCurrentRow(row)
+                self.open_playlist(w.item(row).data(PL_ROLE))
+            else:
+                w.selectRow(row)
+                w.scrollToItem(w.item(row, 1))
+
+    def browse_press(self) -> None:
+        if self.focus == self.FOCUS_TREE:
+            idx = self.tree.currentIndex()
+            if idx.isValid():
+                self.tree.setExpanded(idx, not self.tree.isExpanded(idx))
+                self._show_folder(self.fs.filePath(idx))
+                if self.tracks.rowCount():
+                    self.set_focus(self.FOCUS_TRACKS)
+                    self.tracks.selectRow(0)
+        elif self.focus == self.FOCUS_PLAYLISTS:
+            it = self.playlists.currentItem()
+            if it:
+                self.open_playlist(it.data(PL_ROLE))
+                self.set_focus(self.FOCUS_TRACKS)
+                if self.tracks.rowCount():
+                    self.tracks.selectRow(0)
+        else:
+            self.set_focus(self._last_source_focus)
+
+    def browse_back(self) -> None:
+        self.set_focus(self.FOCUS_PLAYLISTS if self._last_source_focus == self.FOCUS_TREE else self.FOCUS_TREE)
+        if self.focus == self.FOCUS_PLAYLISTS and self.playlists.currentRow() < 0 and self.playlists.count():
+            self.playlists.setCurrentRow(0)
+
+    def load_from_controller(self, deck: int) -> None:
+        """Botón LOAD: carga la pista seleccionada; si el foco está en una carpeta
+        o lista, la abre y carga su primera pista."""
+        if self.focus == self.FOCUS_TRACKS:
+            self.load_selected(deck)
+            return
+        if self.focus == self.FOCUS_TREE:
+            idx = self.tree.currentIndex()
+            if idx.isValid():
+                self._show_folder(self.fs.filePath(idx))
+        else:
+            it = self.playlists.currentItem()
+            if it:
+                self.open_playlist(it.data(PL_ROLE))
+        if self.tracks.rowCount():
+            self.set_focus(self.FOCUS_TRACKS)
+            self.tracks.selectRow(0)
+            self._load_row(0, deck)
+        else:
+            self.status_message.emit("No hay pistas de audio en esa carpeta/lista.")
+
+    # ------------------------------------------------------------------ pistas
+    def _show_current_folder(self) -> None:
+        idx = self.tree.currentIndex()
+        if idx.isValid():
+            self._show_folder(self.fs.filePath(idx))
+
+    def _show_folder(self, folder: str) -> None:
+        self.source = ("folder", folder)
+        self.source_label.setText(f"\U0001F4C1 {Path(folder).name or folder}")
+        self._fill(list_folder(folder))
+        self.rm_btn.setEnabled(False)
+        self.up_btn.setEnabled(False)
+        self.down_btn.setEnabled(False)
+
+    def open_playlist(self, playlist_id: str) -> None:
+        pl = self.store.get(playlist_id)
+        if not pl:
+            return
+        self.source = ("playlist", playlist_id)
+        self.source_label.setText(f"♫ {pl.name}")
+        self._fill(pl.tracks)
+        for b in (self.rm_btn, self.up_btn, self.down_btn):
+            b.setEnabled(True)
+
+    def _fill(self, paths: list[str]) -> None:
+        self._all_paths = list(paths)
+        self.tracks.setRowCount(0)
+        self.tracks.setRowCount(len(paths))
+        for r, p in enumerate(paths):
+            info = track_info(p)
+            num = QTableWidgetItem(str(r + 1))
+            num.setData(Qt.UserRole, r)
+            title = QTableWidgetItem(info.title)
+            title.setData(Qt.UserRole, p)
+            title.setToolTip(p)
+            self.tracks.setItem(r, 0, num)
+            self.tracks.setItem(r, 1, title)
+            self.tracks.setItem(r, 2, QTableWidgetItem(info.artist))
+            self.tracks.setItem(r, 3, QTableWidgetItem(fmt_time(info.duration_s) if info.duration_s else ""))
+        self._apply_filter(self.search.text())
+
+    def _apply_filter(self, text: str) -> None:
+        t = text.lower().strip()
+        for r in range(self.tracks.rowCount()):
+            hay = " ".join((self.tracks.item(r, c).text() if self.tracks.item(r, c) else "") for c in (1, 2)).lower()
+            self.tracks.setRowHidden(r, bool(t) and t not in hay)
+
+    def _load_row(self, row: int, deck: Optional[int]) -> None:
+        item = self.tracks.item(row, 1)
+        if item:
+            self.load_requested.emit(-1 if deck is None else deck, item.data(Qt.UserRole))
+
+    def load_selected(self, deck: int) -> None:
+        paths = self.tracks.selected_paths()
+        if paths:
+            self.load_requested.emit(deck, paths[0])
+
+    # ------------------------------------------------------------------ listas
+    def reload_playlists(self) -> None:
+        current = self.playlists.currentItem().data(PL_ROLE) if self.playlists.currentItem() else None
+        self.playlists.clear()
+        for p in self.store.playlists:
+            it = QListWidgetItem(f"♫  {p.name}   ({len(p.tracks)})")
+            it.setData(PL_ROLE, p.id)
+            self.playlists.addItem(it)
+            if p.id == current:
+                self.playlists.setCurrentItem(it)
+
+    def new_playlist(self) -> None:
+        name, ok = QInputDialog.getText(self, "Nueva lista", "Nombre de la lista:")
+        if ok and name.strip():
+            pl = self.store.create(name)
+            self.reload_playlists()
+            self.playlists.setCurrentRow(self.playlists.count() - 1)
+            self.open_playlist(pl.id)
+
+    def rename_playlist(self) -> None:
+        it = self.playlists.currentItem()
+        if not it:
+            return
+        pl = self.store.get(it.data(PL_ROLE))
+        name, ok = QInputDialog.getText(self, "Renombrar lista", "Nuevo nombre:", text=pl.name)
+        if ok and name.strip():
+            self.store.rename(pl.id, name)
+            self.reload_playlists()
+            if self.source == ("playlist", pl.id):
+                self.open_playlist(pl.id)
+
+    def delete_playlist(self) -> None:
+        it = self.playlists.currentItem()
+        if not it:
+            return
+        pl = self.store.get(it.data(PL_ROLE))
+        if QMessageBox.question(self, "Eliminar lista",
+                                f"¿Eliminar la lista «{pl.name}»? (Los archivos de audio NO se borran)") == QMessageBox.Yes:
+            self.store.delete(pl.id)
+            self.reload_playlists()
+            if self.source == ("playlist", pl.id):
+                self._show_folder(str(Path.home()))
+
+    def _add_to_playlist(self, playlist_id: str, paths: list[str]) -> None:
+        n = self.store.add_tracks(playlist_id, paths)
+        self.reload_playlists()
+        if self.source == ("playlist", playlist_id):
+            self.open_playlist(playlist_id)
+        self.status_message.emit(f"{n} pista(s) agregada(s) a «{self.store.get(playlist_id).name}».")
+
+    def _files_dropped_on_tracks(self, paths: list[str]) -> None:
+        if self.source[0] == "playlist":
+            self._add_to_playlist(self.source[1], paths)
+
+    def _add_selected_menu(self) -> None:
+        paths = self.tracks.selected_paths()
+        if not paths:
+            self.status_message.emit("Selecciona una o más pistas primero.")
+            return
+        menu = QMenu(self)
+        for p in self.store.playlists:
+            menu.addAction(p.name, lambda pid=p.id: self._add_to_playlist(pid, paths))
+        menu.addSeparator()
+        menu.addAction("+ Nueva lista…", lambda: self._new_with(paths))
+        menu.exec(QCursor.pos())
+
+    def _new_with(self, paths: list[str]) -> None:
+        name, ok = QInputDialog.getText(self, "Nueva lista", "Nombre de la lista:")
+        if ok and name.strip():
+            pl = self.store.create(name)
+            self._add_to_playlist(pl.id, paths)
+
+    def _add_files_dialog(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(self, "Agregar archivos de audio", str(Path.home()),
+                                                "Audio (*.mp3 *.wav *.flac *.ogg *.aiff *.aif *.m4a *.aac)")
+        if not files:
+            return
+        if self.source[0] == "playlist":
+            self._add_to_playlist(self.source[1], files)
+        else:
+            self._add_selected_menu_for(files)
+
+    def _add_selected_menu_for(self, files: list[str]) -> None:
+        menu = QMenu(self)
+        for p in self.store.playlists:
+            menu.addAction(p.name, lambda pid=p.id: self._add_to_playlist(pid, files))
+        menu.addAction("+ Nueva lista…", lambda: self._new_with(files))
+        menu.exec(QCursor.pos())
+
+    def _selected_rows(self) -> list[int]:
+        return sorted({i.row() for i in self.tracks.selectedIndexes()})
+
+    def _remove_selected(self) -> None:
+        if self.source[0] != "playlist":
+            return
+        self.store.remove_indices(self.source[1], self._selected_rows())
+        self.open_playlist(self.source[1])
+        self.reload_playlists()
+
+    def _move_selected(self, step: int) -> None:
+        if self.source[0] != "playlist":
+            return
+        rows = self._selected_rows()
+        if len(rows) != 1:
+            return
+        r = rows[0]
+        self.store.move(self.source[1], r, r + step)
+        self.open_playlist(self.source[1])
+        new = max(0, min(self.tracks.rowCount() - 1, r + step))
+        self.tracks.selectRow(new)
+
+    def _track_menu(self, pos) -> None:
+        paths = self.tracks.selected_paths()
+        if not paths:
+            return
+        menu = QMenu(self)
+        menu.addAction("Cargar en deck A", lambda: self.load_requested.emit(0, paths[0]))
+        menu.addAction("Cargar en deck B", lambda: self.load_requested.emit(1, paths[0]))
+        sub = menu.addMenu("Agregar a lista")
+        for p in self.store.playlists:
+            sub.addAction(p.name, lambda pid=p.id: self._add_to_playlist(pid, paths))
+        sub.addAction("+ Nueva lista…", lambda: self._new_with(paths))
+        if self.source[0] == "playlist":
+            menu.addAction("Quitar de esta lista", self._remove_selected)
+        menu.exec(self.tracks.viewport().mapToGlobal(pos))

@@ -1,0 +1,531 @@
+{
+  "name": "Pioneer DDJ-FLX4 / DDJ-400",
+  "port_match": [
+    "DDJ-FLX4",
+    "DDJ-400"
+  ],
+  "notes": "Los pads env\u00edan HOT CUE solo con el modo HOT CUE activo en el controlador. SHIFT+pad borra el hot cue.",
+  "inputs": [
+    {
+      "action": "play",
+      "deck": 0,
+      "status": "0x90",
+      "data1": "0x0B",
+      "type": "button"
+    },
+    {
+      "action": "cue",
+      "deck": 0,
+      "status": "0x90",
+      "data1": "0x0C",
+      "type": "button"
+    },
+    {
+      "action": "shift",
+      "deck": 0,
+      "status": "0x90",
+      "data1": "0x3F",
+      "type": "button"
+    },
+    {
+      "action": "jog_touch",
+      "deck": 0,
+      "status": "0x90",
+      "data1": "0x36",
+      "type": "button"
+    },
+    {
+      "action": "jog",
+      "deck": 0,
+      "status": "0xB0",
+      "data1": "0x21",
+      "type": "relative64",
+      "mode": "bend"
+    },
+    {
+      "action": "jog",
+      "deck": 0,
+      "status": "0xB0",
+      "data1": "0x22",
+      "type": "relative64",
+      "mode": "scratch"
+    },
+    {
+      "action": "jog",
+      "deck": 0,
+      "status": "0xB0",
+      "data1": "0x23",
+      "type": "relative64",
+      "mode": "scratch"
+    },
+    {
+      "action": "jog",
+      "deck": 0,
+      "status": "0xB0",
+      "data1": "0x29",
+      "type": "relative64",
+      "mode": "search"
+    },
+    {
+      "action": "tempo",
+      "deck": 0,
+      "status": "0xB0",
+      "data1": "0x00",
+      "lsb": "0x20",
+      "type": "abs14"
+    },
+    {
+      "action": "volume",
+      "deck": 0,
+      "status": "0xB0",
+      "data1": "0x13",
+      "lsb": "0x33",
+      "type": "abs14"
+    },
+    {
+      "action": "load",
+      "deck": 0,
+      "status": "0x96",
+      "data1": "0x46",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 0,
+      "status": "0x97",
+      "data1": "0x00",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 0,
+      "status": "0x98",
+      "data1": "0x00",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 1,
+      "status": "0x97",
+      "data1": "0x01",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 1,
+      "status": "0x98",
+      "data1": "0x01",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 2,
+      "status": "0x97",
+      "data1": "0x02",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 2,
+      "status": "0x98",
+      "data1": "0x02",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 3,
+      "status": "0x97",
+      "data1": "0x03",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 3,
+      "status": "0x98",
+      "data1": "0x03",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 4,
+      "status": "0x97",
+      "data1": "0x04",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 4,
+      "status": "0x98",
+      "data1": "0x04",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 5,
+      "status": "0x97",
+      "data1": "0x05",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 5,
+      "status": "0x98",
+      "data1": "0x05",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 6,
+      "status": "0x97",
+      "data1": "0x06",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 6,
+      "status": "0x98",
+      "data1": "0x06",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 0,
+      "index": 7,
+      "status": "0x97",
+      "data1": "0x07",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 0,
+      "index": 7,
+      "status": "0x98",
+      "data1": "0x07",
+      "type": "button"
+    },
+    {
+      "action": "play",
+      "deck": 1,
+      "status": "0x91",
+      "data1": "0x0B",
+      "type": "button"
+    },
+    {
+      "action": "cue",
+      "deck": 1,
+      "status": "0x91",
+      "data1": "0x0C",
+      "type": "button"
+    },
+    {
+      "action": "shift",
+      "deck": 1,
+      "status": "0x91",
+      "data1": "0x3F",
+      "type": "button"
+    },
+    {
+      "action": "jog_touch",
+      "deck": 1,
+      "status": "0x91",
+      "data1": "0x36",
+      "type": "button"
+    },
+    {
+      "action": "jog",
+      "deck": 1,
+      "status": "0xB1",
+      "data1": "0x21",
+      "type": "relative64",
+      "mode": "bend"
+    },
+    {
+      "action": "jog",
+      "deck": 1,
+      "status": "0xB1",
+      "data1": "0x22",
+      "type": "relative64",
+      "mode": "scratch"
+    },
+    {
+      "action": "jog",
+      "deck": 1,
+      "status": "0xB1",
+      "data1": "0x23",
+      "type": "relative64",
+      "mode": "scratch"
+    },
+    {
+      "action": "jog",
+      "deck": 1,
+      "status": "0xB1",
+      "data1": "0x29",
+      "type": "relative64",
+      "mode": "search"
+    },
+    {
+      "action": "tempo",
+      "deck": 1,
+      "status": "0xB1",
+      "data1": "0x00",
+      "lsb": "0x20",
+      "type": "abs14"
+    },
+    {
+      "action": "volume",
+      "deck": 1,
+      "status": "0xB1",
+      "data1": "0x13",
+      "lsb": "0x33",
+      "type": "abs14"
+    },
+    {
+      "action": "load",
+      "deck": 1,
+      "status": "0x96",
+      "data1": "0x47",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 0,
+      "status": "0x99",
+      "data1": "0x00",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 0,
+      "status": "0x9A",
+      "data1": "0x00",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 1,
+      "status": "0x99",
+      "data1": "0x01",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 1,
+      "status": "0x9A",
+      "data1": "0x01",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 2,
+      "status": "0x99",
+      "data1": "0x02",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 2,
+      "status": "0x9A",
+      "data1": "0x02",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 3,
+      "status": "0x99",
+      "data1": "0x03",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 3,
+      "status": "0x9A",
+      "data1": "0x03",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 4,
+      "status": "0x99",
+      "data1": "0x04",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 4,
+      "status": "0x9A",
+      "data1": "0x04",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 5,
+      "status": "0x99",
+      "data1": "0x05",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 5,
+      "status": "0x9A",
+      "data1": "0x05",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 6,
+      "status": "0x99",
+      "data1": "0x06",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 6,
+      "status": "0x9A",
+      "data1": "0x06",
+      "type": "button"
+    },
+    {
+      "action": "hotcue",
+      "deck": 1,
+      "index": 7,
+      "status": "0x99",
+      "data1": "0x07",
+      "type": "button"
+    },
+    {
+      "action": "hotcue_clear",
+      "deck": 1,
+      "index": 7,
+      "status": "0x9A",
+      "data1": "0x07",
+      "type": "button"
+    },
+    {
+      "action": "browse_turn",
+      "status": "0xB6",
+      "data1": "0x40",
+      "type": "relative2c"
+    },
+    {
+      "action": "browse_press",
+      "status": "0x96",
+      "data1": "0x41",
+      "type": "button"
+    },
+    {
+      "action": "browse_press_shift",
+      "status": "0x96",
+      "data1": "0x42",
+      "type": "button"
+    },
+    {
+      "action": "crossfader",
+      "status": "0xB6",
+      "data1": "0x1F",
+      "lsb": "0x3F",
+      "type": "abs14"
+    }
+  ],
+  "outputs": {
+    "play": [
+      {
+        "deck": 0,
+        "status": "0x90",
+        "data1": "0x0B"
+      },
+      {
+        "deck": 1,
+        "status": "0x91",
+        "data1": "0x0B"
+      }
+    ],
+    "cue": [
+      {
+        "deck": 0,
+        "status": "0x90",
+        "data1": "0x0C"
+      },
+      {
+        "deck": 1,
+        "status": "0x91",
+        "data1": "0x0C"
+      }
+    ],
+    "hotcue": [
+      {
+        "deck": 0,
+        "status": "0x97",
+        "data1": "0x00"
+      },
+      {
+        "deck": 0,
+        "status": "0x98",
+        "data1": "0x00"
+      },
+      {
+        "deck": 1,
+        "status": "0x99",
+        "data1": "0x00"
+      },
+      {
+        "deck": 1,
+        "status": "0x9A",
+        "data1": "0x00"
+      }
+    ],
+    "vu": [
+      {
+        "deck": 0,
+        "status": "0xB0",
+        "data1": "0x02",
+        "kind": "cc"
+      },
+      {
+        "deck": 1,
+        "status": "0xB1",
+        "data1": "0x02",
+        "kind": "cc"
+      }
+    ],
+    "load_anim": [
+      {
+        "deck": 0,
+        "status": "0x9F",
+        "data1": "0x00"
+      },
+      {
+        "deck": 1,
+        "status": "0x9F",
+        "data1": "0x01"
+      }
+    ]
+  }
+}
