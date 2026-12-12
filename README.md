@@ -85,6 +85,15 @@ panel de volumen): Spotify, Chrome/Edge, Firefox, el Reproductor de Windows, Tid
 * **Decks A y B**: PLAY/PAUSA, CUE estilo CDJ, 8 HOT CUEs (se guardan por pista), volumen, tempo
   (±8 %, varispeed), crossfader y master. Arrastra archivos a un deck para cargarlos.
 
+### Salida de audio (por dónde suena)
+
+En la barra **🔊 Salida de audio** de la pestaña Reproducción elige el dispositivo y pulsa **Aplicar**.
+Para que suene por las salidas del controlador (MASTER, BOOTH, audífonos) elige el que lleva el ícono
+🎛 (p. ej. *Altavoces (DDJ-FLX4)*), preferiblemente la versión **WASAPI**. En **Canales**, en los
+Pioneer normalmente **1-2 = MASTER** y **3-4 = AUDÍFONOS**. La elección se guarda. Si conectas el
+controlador con la app abierta, pulsa **↻** (o espera: se busca solo al detectar el controlador).
+Si el dispositivo elegido se desconecta, la app vuelve a la salida predeterminada de Windows.
+
 ### Pioneer DDJ-FLX4 / DDJ-400
 
 Se conecta solo al enchufarlo (también lo detecta si lo conectas con la app abierta).

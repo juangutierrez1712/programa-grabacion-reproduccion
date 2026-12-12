@@ -27,7 +27,8 @@ DEFAULTS: dict[str, Any] = {
         "last_export_dir": str(default_music_dir()),
     },
     "player": {
-        "output_device": "",
+        "output_device": "",          # "Nombre (API)"; "" = predeterminada de Windows
+        "output_channel_offset": 0,   # 0 = canales 1-2, 2 = canales 3-4...
         "tempo_range": 0.08,
         "invert_tempo": False,
         "last_folder": str(default_music_dir()),

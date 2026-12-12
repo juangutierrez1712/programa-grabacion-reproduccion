@@ -65,6 +65,21 @@ class Deck:
             self.ended = False
             self._preview = None
 
+    def change_sample_rate(self, new_sr: int) -> None:
+        """Remuestrea la pista cargada cuando la nueva salida usa otra frecuencia."""
+        with self._lock:
+            if new_sr == self.sr:
+                return
+            ratio = new_sr / self.sr
+            if self.audio is not None:
+                import soxr
+                self.audio = np.ascontiguousarray(
+                    soxr.resample(self.audio, self.sr, new_sr, quality="HQ"), dtype=np.float32)
+            self.pos *= ratio
+            self.cue_point *= ratio
+            self._preview_return *= ratio
+            self.sr = new_sr
+
     def eject(self) -> None:
         with self._lock:
             self.playing = False

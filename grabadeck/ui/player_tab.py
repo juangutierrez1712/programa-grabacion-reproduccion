@@ -13,7 +13,7 @@ from ..library.store import LibraryStore
 from ..midi.controller import MidiController, list_input_ports
 from ..midi.mapping import Mapping
 from ..player.decoder import decode, overview_peaks
-from ..player.engine import AudioEngine
+from ..player.engine import AudioEngine, find_device, list_output_devices, refresh_devices
 from ..settings import Settings
 from .deck_widget import DeckWidget
 from .library_panel import LibraryPanel
@@ -32,11 +32,13 @@ class PlayerTab(QWidget):
         self.settings = settings
         ps = settings.section("player")
         self.store = LibraryStore()
-        self.engine = AudioEngine(ps.get("output_device", ""))
+        self.engine = AudioEngine(ps.get("output_device", ""), int(ps.get("output_channel_offset", 0)))
         self.engine.master = float(ps.get("master_volume", 1.0))
         self.loader = _Loader()
         self.loader.done.connect(self._on_loaded)
         self._loading = [False, False]
+        self._load_sr = [0, 0]
+        self._outputs = {}
         self._blink = False
         self._blink_count = 0
 
@@ -71,6 +73,31 @@ class PlayerTab(QWidget):
         bar.addWidget(self.learn_btn)
         bar.addStretch(1)
         root.addLayout(bar)
+
+        # barra de salida de audio
+        out = QHBoxLayout()
+        out.addWidget(QLabel("\U0001F50A Salida de audio:"))
+        self.out_combo = QComboBox()
+        self.out_combo.setMinimumWidth(300)
+        self.out_combo.setToolTip("Dispositivo por el que suenan los decks. Elige el de tu controlador "
+                                  "(marcado con \U0001F39B) para usar sus salidas MASTER/BOOTH.")
+        out.addWidget(self.out_combo, 1)
+        out.addWidget(QLabel("Canales:"))
+        self.pair_combo = QComboBox()
+        self.pair_combo.setToolTip("En los controladores Pioneer: 1-2 = MASTER, 3-4 = AUDÍFONOS (normalmente).")
+        out.addWidget(self.pair_combo)
+        apply_btn = QPushButton("Aplicar")
+        apply_btn.clicked.connect(self._apply_output)
+        out.addWidget(apply_btn)
+        refresh_btn = QPushButton("\u21BB")
+        refresh_btn.setToolTip("Buscar dispositivos de audio de nuevo (después de conectar el controlador)")
+        refresh_btn.clicked.connect(lambda: self._refresh_outputs(announce=True))
+        out.addWidget(refresh_btn)
+        self.out_info = QLabel("")
+        self.out_info.setProperty("class", "muted")
+        out.addWidget(self.out_info)
+        self.out_combo.currentIndexChanged.connect(self._fill_pairs)
+        root.addLayout(out)
 
         # decks + mezclador
         decks = QHBoxLayout()
@@ -124,6 +151,8 @@ class PlayerTab(QWidget):
     def start(self) -> None:
         if not self.engine.start():
             self.status_message.emit(self.engine.error)
+        self._fill_outputs()
+        self._update_out_info()
         self._refresh_ports()
         port = self.midi.find_port(self.settings.section("midi").get("port", ""))
         if port:
@@ -161,6 +190,7 @@ class PlayerTab(QWidget):
         self.deck_widgets[deck].title.setText("Cargando…")
         self.deck_widgets[deck].artist.setText(Path(path).name)
         sr = self.engine.sr
+        self._load_sr[deck] = sr
 
         def work():
             try:
@@ -176,6 +206,9 @@ class PlayerTab(QWidget):
         if error or audio is None:
             self.status_message.emit(f"No se pudo cargar {Path(path).name}: {error}")
             return
+        if self._load_sr[deck] != self.engine.sr:   # la salida cambió mientras se cargaba
+            import soxr
+            audio = soxr.resample(audio, self._load_sr[deck], self.engine.sr, quality="HQ").astype("float32")
         info = track_info(path)
         cue, hot = self.store.cues_for(path)
         self.engine.decks[deck].load(audio, path, info.title, info.artist, cue, hot)
@@ -187,6 +220,72 @@ class PlayerTab(QWidget):
         d = self.engine.decks[deck]
         if d.loaded:
             self.store.save_cues(d.path, d.cue_point / d.sr, d.hotcues)
+
+    # ------------------------------------------------------------------ salida de audio
+    def _fill_outputs(self) -> None:
+        self.out_combo.blockSignals(True)
+        self.out_combo.clear()
+        self.out_combo.addItem("Predeterminada de Windows", "")
+        self._outputs = {d.label: d for d in list_output_devices()}
+        for d in self._outputs.values():
+            self.out_combo.addItem(d.display(), d.label)
+        idx = self.out_combo.findData(self.engine.device_name)
+        self.out_combo.setCurrentIndex(max(0, idx))
+        self.out_combo.blockSignals(False)
+        self._fill_pairs()
+
+    def _fill_pairs(self) -> None:
+        dev = self._outputs.get(self.out_combo.currentData() or "")
+        channels = dev.channels if dev else 2
+        self.pair_combo.clear()
+        for off in range(0, max(2, channels) - 1, 2):
+            label = f"{off + 1}-{off + 2}"
+            if dev and dev.is_dj and channels >= 4:
+                label += {0: "  (MASTER)", 2: "  (AUDÍFONOS)"}.get(off, "")
+            self.pair_combo.addItem(label, off)
+        if (self.out_combo.currentData() or "") == self.engine.device_name:
+            self.pair_combo.setCurrentIndex(max(0, self.pair_combo.findData(self.engine.channel_offset)))
+
+    def _apply_output(self) -> None:
+        label = self.out_combo.currentData() or ""
+        offset = int(self.pair_combo.currentData() or 0)
+        if self.engine.set_output(label, offset):
+            ps = self.settings.section("player")
+            ps["output_device"], ps["output_channel_offset"] = label, offset
+            self.settings.save()
+            self.status_message.emit(f"Salida de audio: {self.out_combo.currentText()} · canales {offset + 1}-{offset + 2}")
+        else:
+            self.status_message.emit(self.engine.error + "  — Se mantiene la salida anterior.")
+            self._fill_outputs()
+        self._update_out_info()
+
+    def _refresh_outputs(self, announce: bool = True) -> None:
+        """Relee los dispositivos (PortAudio solo los ve al iniciar) y reabre la salida."""
+        self.engine.stop()
+        refresh_devices()
+        wanted = self.settings.section("player").get("output_device", "")
+        if wanted and find_device(wanted) is None:
+            # el dispositivo elegido no está (p. ej. controlador desconectado): usar el predeterminado
+            self.engine.device_name, self.engine.channel_offset = "", 0
+            self.status_message.emit("La salida de audio elegida no está conectada: se usa la predeterminada de Windows.")
+        elif wanted:
+            self.engine.device_name = wanted
+            self.engine.channel_offset = int(self.settings.section("player").get("output_channel_offset", 0))
+        if not self.engine.start():
+            self.status_message.emit(self.engine.error)
+        self._fill_outputs()
+        self._update_out_info()
+        dj = [d for d in self._outputs.values() if d.is_dj]
+        if announce:
+            self.status_message.emit(f"{len(self._outputs)} salidas de audio encontradas.")
+        elif dj and not self.engine.device_name:
+            self.status_message.emit(f"Se detectó la salida de audio «{dj[0].name}»: elígela en «Salida de audio» y pulsa Aplicar.")
+
+    def _update_out_info(self) -> None:
+        if self.engine.stream is None:
+            self.out_info.setText("\u26A0 sin salida")
+        else:
+            self.out_info.setText(f"{self.engine.sr} Hz · {self.engine.out_channels} canales")
 
     # ------------------------------------------------------------------ MIDI
     def _refresh_ports(self) -> None:
@@ -223,12 +322,14 @@ class PlayerTab(QWidget):
             self.midi_label.setText(f"Controlador: {name}  ·  mapeo «{self.midi.mapping.name}»")
             self.midi_led.setStyleSheet("color:#3dff8a; font-size:14pt;")
             self.status_message.emit(f"Controlador conectado: {name}")
+            QTimer.singleShot(1500, lambda: self._refresh_outputs(announce=False))
             for d in (0, 1):
                 if self.engine.decks[d].loaded:
                     self.midi.load_animation(d)
         else:
             self.midi_label.setText("Controlador: no conectado")
             self.midi_led.setStyleSheet("color:#5b6372; font-size:14pt;")
+            QTimer.singleShot(1500, lambda: self._refresh_outputs(announce=False))
 
     def _on_midi(self, action: str, deck: int, index: int, value: float, mode: str) -> None:
         decks = self.engine.decks
