@@ -12,20 +12,25 @@ from ..library.scanner import track_info
 from ..library.store import LibraryStore
 from ..midi.controller import MidiController, list_input_ports
 from ..midi.mapping import Mapping
-from ..player.decoder import decode, overview_peaks
+from ..player.autoplay import AutoPlay
+from ..player.decoder import WAVE_BINS_PER_S, analyze_waveform, decode, overview_peaks
 from ..player.engine import AudioEngine, find_device, list_output_devices, refresh_devices
 from ..settings import Settings
 from .deck_widget import DeckWidget
 from .library_panel import LibraryPanel
+from .scroll_wave import ScrollingWaveform
 from .theme import set_prop
 
 
 class _Loader(QObject):
-    done = Signal(int, str, object, object, str)   # deck, ruta, audio, picos, error
+    done = Signal(int, str, object, object, str)   # deck, ruta, audio, extras, error
+    preloaded = Signal(int, str, int, object, object)  # deck, ruta, sr, audio, extras
 
 
 class PlayerTab(QWidget):
     status_message = Signal(str)
+    now_playing_changed = Signal(int)
+    manage_playlists = Signal()
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
@@ -36,6 +41,15 @@ class PlayerTab(QWidget):
         self.engine.master = float(ps.get("master_volume", 1.0))
         self.loader = _Loader()
         self.loader.done.connect(self._on_loaded)
+        self.loader.preloaded.connect(self._on_preloaded)
+        self.autoplay = AutoPlay(self.store, settings.data.setdefault("playlists", {
+            "deck": 0, "continue": True, "repeat": False, "next_playlist": False, "shuffle": False}))
+        self._play_after = [False, False]
+        self._queue_done = [False, False]
+        self._preload: dict[int, dict] = {}
+        self._preloading = ["", ""]
+        self._fail_count = [0, 0]
+        self.browse_provider = None           # la ventana principal decide qué lista navega BROWSE
         self._loading = [False, False]
         self._load_sr = [0, 0]
         self._outputs = {}
@@ -106,7 +120,7 @@ class PlayerTab(QWidget):
         self.deck_widgets = [DeckWidget(self.engine.decks[0], tr), DeckWidget(self.engine.decks[1], tr)]
         for dw in self.deck_widgets:
             dw.hotcue_changed.connect(self._save_cues)
-            dw.file_dropped.connect(self.load_track)
+            dw.file_dropped.connect(lambda d, p: self.load_track(d, p))
             dw.setObjectName("deckPanel")
             dw.setStyleSheet("#deckPanel { background:#1a1d24; border-radius:10px; }")
         decks.addWidget(self.deck_widgets[0], 1)
@@ -129,14 +143,38 @@ class PlayerTab(QWidget):
         decks.addWidget(self.deck_widgets[1], 1)
 
         split = QSplitter(Qt.Vertical)
+        # waveforms con zoom (estilo Serato), uno por deck, a todo lo ancho
+        waves_box = QWidget()
+        wl = QHBoxLayout(waves_box)
+        wl.setContentsMargins(0, 0, 0, 0)
+        stack = QVBoxLayout()
+        stack.setSpacing(3)
+        self.waves = [ScrollingWaveform(self.engine.decks[0], "#2fb8ff"),
+                      ScrollingWaveform(self.engine.decks[1], "#ff8a3d")]
+        for wv in self.waves:
+            stack.addWidget(wv, 1)
+        wl.addLayout(stack, 1)
+        zoom = QVBoxLayout()
+        zin = QPushButton("+")
+        zin.setToolTip("Acercar (más detalle)")
+        zout = QPushButton("−")
+        zout.setToolTip("Alejar")
+        for b, step in ((zin, -1), (zout, 1)):
+            b.setFixedWidth(34)
+            b.clicked.connect(lambda _=False, st=step: [w.zoom(st) for w in self.waves])
+            zoom.addWidget(b)
+        zoom.addStretch(1)
+        wl.addLayout(zoom)
+        split.addWidget(waves_box)
         top = QWidget()
         top.setLayout(decks)
         split.addWidget(top)
         self.library = LibraryPanel(self.store, ps.get("last_folder") or str(Path.home()))
-        self.library.load_requested.connect(self.load_track)
+        self.library.load_requested.connect(lambda d, p, ctx: self.load_track(d, p, ctx))
         self.library.status_message.connect(self.status_message)
+        self.library.manage_requested.connect(self.manage_playlists)
         split.addWidget(self.library)
-        split.setSizes([340, 460])
+        split.setSizes([190, 290, 330])
         root.addWidget(split, 1)
 
         # refresco de UI + LEDs a ~30 Hz
@@ -175,51 +213,153 @@ class PlayerTab(QWidget):
         self.engine.master = v / 1000
 
     # ------------------------------------------------------------------ carga de pistas
-    def load_track(self, deck: int, path: str) -> None:
+    def load_track(self, deck: int, path: str, context=None, play: bool = False,
+                   force: bool = False, queue: str = "") -> bool:
+        """Carga ``path`` en el deck.
+
+        context: (playlist_id, índice) si la canción viene de una playlist (activa la cola).
+        play:    reproducir al terminar de cargar.  force: cargar aunque el deck esté sonando.
+        queue:   "keep" para no tocar la cola (avance automático/anterior/siguiente).
+        """
         if deck < 0:  # automático: el deck que no está sonando
             a, b = self.engine.decks
             deck = 1 if a.playing and not b.playing else 0
         if not Path(path).exists():
             self.status_message.emit(f"No se encuentra el archivo «{Path(path).name}». Usa Biblioteca \u25B8 "
                                      "Buscar archivos perdidos.")
-            return
+            return False
         dk = self.engine.decks[deck]
-        if dk.playing:
+        if dk.playing and not force:
             self.status_message.emit(f"El deck {'AB'[deck]} está sonando: páusalo antes de cargar otra pista.")
-            return
+            return False
         if self._loading[deck]:
-            return
+            return False
         if dk.loaded:
             self.store.save_cues(dk.path, dk.cue_point / dk.sr, dk.hotcues)
+        if queue != "keep":
+            if context:
+                self.autoplay.start(deck, context[0], int(context[1]))
+            else:
+                self.autoplay.clear(deck)
+        self._play_after[deck] = play
+        self._queue_done[deck] = False
         self._loading[deck] = True
         self.deck_widgets[deck].title.setText("Cargando…")
         self.deck_widgets[deck].artist.setText(Path(path).name)
         sr = self.engine.sr
         self._load_sr[deck] = sr
+        pre = self._preload.pop(deck, None)
+        if pre and pre["path"] == path:   # ya precargada: cambio instantáneo
+            self._load_sr[deck] = pre["sr"]
+            self._on_loaded(deck, path, pre["audio"], pre["extras"], "")
+            return True
 
         def work():
             try:
                 audio = decode(path, sr)
-                self.loader.done.emit(deck, path, audio, overview_peaks(audio), "")
+                self.loader.done.emit(deck, path, audio, self._analyze(audio, sr), "")
             except Exception as exc:
                 self.loader.done.emit(deck, path, None, None, str(exc))
 
         threading.Thread(target=work, daemon=True).start()
+        return True
 
-    def _on_loaded(self, deck: int, path: str, audio, peaks, error: str) -> None:
+    @staticmethod
+    def _analyze(audio, sr) -> dict:
+        amp, rgb = analyze_waveform(audio, sr)
+        return {"peaks": overview_peaks(audio), "amp": amp, "rgb": rgb}
+
+    def _on_loaded(self, deck: int, path: str, audio, extras, error: str) -> None:
         self._loading[deck] = False
         if error or audio is None:
             self.status_message.emit(f"No se pudo cargar {Path(path).name}: {error}")
+            # dentro de una cola: intentar con la siguiente (máximo 5 seguidas)
+            if self._play_after[deck] and self.autoplay.current(deck) and self._fail_count[deck] < 5:
+                self._fail_count[deck] += 1
+                QTimer.singleShot(50, lambda: self.queue_step(deck, 1))
             return
+        self._fail_count[deck] = 0
         if self._load_sr[deck] != self.engine.sr:   # la salida cambió mientras se cargaba
             import soxr
             audio = soxr.resample(audio, self._load_sr[deck], self.engine.sr, quality="HQ").astype("float32")
         info = track_info(path)
         cue, hot = self.store.cues_for(path)
-        self.engine.decks[deck].load(audio, path, info.title, info.artist, cue, hot)
-        self.deck_widgets[deck].wave.set_peaks(peaks)
+        dk = self.engine.decks[deck]
+        dk.load(audio, path, info.title, info.artist, cue, hot)
+        self.deck_widgets[deck].wave.set_peaks(extras["peaks"])
+        self.waves[deck].set_data(extras["amp"], extras["rgb"], WAVE_BINS_PER_S)
         self.midi.load_animation(deck)
+        if self._play_after[deck]:
+            dk.seek(0.0)   # en reproducción continua cada canción empieza desde el principio
+            dk.play()
         self.status_message.emit(f"Deck {'AB'[deck]}: {info.title}")
+        self.now_playing_changed.emit(deck)
+
+    # ------------------------------------------------------------------ cola / playlists
+    def play_playlist(self, deck: int, playlist_id: str, index: int) -> None:
+        path = self.autoplay.start(deck, playlist_id, index)
+        if not path:
+            return
+        if not Path(path).exists():
+            nxt = self.autoplay.advance(deck)
+            if not nxt:
+                self.status_message.emit("No hay canciones disponibles en la playlist.")
+                return
+            path = nxt[0]
+        self.load_track(deck, path, play=True, force=True, queue="keep")
+
+    def queue_step(self, deck: int, step: int) -> None:
+        dk = self.engine.decks[deck]
+        if not self.autoplay.current(deck):
+            self.status_message.emit(f"El deck {'AB'[deck]} no está reproduciendo una playlist "
+                                     "(usa «Reproducir» en la pestaña Playlists).")
+            return
+        if step < 0 and dk.loaded and dk.position_s > 3.0:
+            dk.seek(0.0)   # como en cualquier reproductor: «anterior» primero vuelve al inicio
+            return
+        nxt = self.autoplay.advance(deck, step)
+        if not nxt:
+            self.status_message.emit("No hay más canciones en la cola.")
+            return
+        self.load_track(deck, nxt[0], play=True, force=True, queue="keep")
+
+    def toggle_deck(self, deck: int) -> None:
+        self.engine.decks[deck].toggle_play()
+
+    def _maybe_preload(self, deck: int) -> None:
+        nxt = self.autoplay.peek(deck)
+        if not nxt or self._preloading[deck] == nxt or self._preload.get(deck, {}).get("path") == nxt:
+            return
+        self._preloading[deck] = nxt
+        sr = self.engine.sr
+
+        def work():
+            try:
+                audio = decode(nxt, sr)
+                self.loader.preloaded.emit(deck, nxt, sr, audio, self._analyze(audio, sr))
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_preloaded(self, deck: int, path: str, sr: int, audio, extras) -> None:
+        if sr == self.engine.sr:
+            self._preload[deck] = {"path": path, "sr": sr, "audio": audio, "extras": extras}
+
+    def _queue_tick(self, i: int, dk) -> None:
+        """Reproducción continua: detectar el final y pasar a la siguiente."""
+        c = self.autoplay.current(i)
+        if not c or not self.autoplay.mode("continue") or not dk.loaded or dk.path != c.path:
+            return
+        if dk.ended and not self._loading[i] and not self._queue_done[i]:
+            nxt = self.autoplay.advance(i)
+            if nxt:
+                self.load_track(i, nxt[0], play=True, force=True, queue="keep")
+            else:
+                self._queue_done[i] = True
+                self.status_message.emit(f"Deck {'AB'[i]}: terminó la playlist.")
+        elif dk.playing and dk.duration_s - dk.position_s < 25:
+            self._maybe_preload(i)
 
     def _save_cues(self, deck: int) -> None:
         d = self.engine.decks[deck]
@@ -369,13 +509,18 @@ class PlayerTab(QWidget):
         elif action == "crossfader":
             self.xfader.setValue(int(value * 1000))
         elif action == "load" and pressed:
-            self.library.load_from_controller(deck)
+            self._browse_target().load_from_controller(deck)
         elif action == "browse_turn":
-            self.library.browse_turn(int(value))
+            self._browse_target().browse_turn(int(value))
         elif action == "browse_press" and pressed:
-            self.library.browse_press()
+            self._browse_target().browse_press()
         elif action == "browse_press_shift" and pressed:
-            self.library.browse_back()
+            self._browse_target().browse_back()
+
+    def _browse_target(self):
+        """La perilla BROWSE navega la lista de la pestaña visible (Reproducción o Playlists)."""
+        target = self.browse_provider() if self.browse_provider else None
+        return target or self.library
 
     def _open_learn(self) -> None:
         from .midi_learn import MidiLearnDialog
@@ -387,7 +532,14 @@ class PlayerTab(QWidget):
         self._blink_count = (self._blink_count + 1) % 16
         self._blink = self._blink_count < 8          # ~2 Hz
         for i, (dk, dw) in enumerate(zip(self.engine.decks, self.deck_widgets)):
+            dk.scrub_idle_check()
+            self.waves[i].update()
+            self._queue_tick(i, dk)
             dw.refresh(self._blink)
+            c = self.autoplay.current(i)
+            pl = self.store.get(c.playlist_id) if c and dk.loaded and dk.path == c.path else None
+            dw.set_queue_text(f"\u266B {pl.name} \u00B7 {c.index + 1}/{len(pl.tracks)}"
+                              + ("  \u27F3" if self.autoplay.mode("continue") else "") if pl else "")
             # guardado automático: si cambió el CUE o algún HOT CUE, guardarlo ya
             if dk.loaded and self._blink_count == 0:
                 state = (dk.path, round(dk.cue_point / dk.sr, 3), tuple(dk.hotcues))

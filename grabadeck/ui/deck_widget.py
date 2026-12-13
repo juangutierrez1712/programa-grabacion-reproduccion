@@ -43,6 +43,9 @@ class DeckWidget(QWidget):
         self.artist.setProperty("class", "muted")
         titles.addWidget(self.title)
         titles.addWidget(self.artist)
+        self.queue_label = QLabel("")
+        self.queue_label.setStyleSheet("color:#9ad8ff; font-size:9pt;")
+        titles.addWidget(self.queue_label)
         head.addLayout(titles, 1)
         self.time = QLabel("0:00")
         self.time.setProperty("class", "big")
@@ -55,6 +58,9 @@ class DeckWidget(QWidget):
         main.addLayout(head)
 
         self.wave = WaveformOverview(accent)
+        self.wave.setMinimumHeight(36)
+        self.wave.setMaximumHeight(46)
+        self.wave.setToolTip("Toda la canción: clic para saltar. Usa el waveform grande de arriba para el scrubbing.")
         self.wave.seek_requested.connect(lambda f: self.deck.seek(f * self.deck.duration_s))
         main.addWidget(self.wave)
 
@@ -153,6 +159,10 @@ class DeckWidget(QWidget):
 
     def set_tempo_from_controller(self, v: float) -> None:
         self.tempo.setValue(int(v * 1000))
+
+    def set_queue_text(self, text: str) -> None:
+        if self.queue_label.text() != text:
+            self.queue_label.setText(text)
 
     def flash_pad(self, i: int, on: bool) -> None:
         set_prop(self.pads[i], "flash", "true" if on else "false")

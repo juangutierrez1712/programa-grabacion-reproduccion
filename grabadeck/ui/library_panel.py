@@ -24,6 +24,7 @@ from ..library.scanner import fmt_time, list_folder, track_info
 from ..library.store import LibraryStore
 from ..player.decoder import is_audio
 from .theme import set_prop
+from .track_menu import MORE, build_track_menu
 
 PL_ROLE = Qt.UserRole + 1
 
@@ -32,8 +33,8 @@ class TrackTable(QTableWidget):
     files_dropped = Signal(list)
 
     def __init__(self):
-        super().__init__(0, 5)
-        self.setHorizontalHeaderLabels(["#", "Título", "Artista", "Duración", "Hot cues"])
+        super().__init__(0, 6)
+        self.setHorizontalHeaderLabels(["#", "Título", "Artista", "Duración", "Hot cues", ""])
         self.verticalHeader().setVisible(False)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -47,6 +48,7 @@ class TrackTable(QTableWidget):
         h.setSectionResizeMode(2, QHeaderView.Stretch)
         h.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         h.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        h.setSectionResizeMode(5, QHeaderView.ResizeToContents)
 
     def selected_paths(self) -> list[str]:
         rows = sorted({i.row() for i in self.selectedIndexes()})
@@ -118,7 +120,8 @@ class PlaylistList(QListWidget):
 
 
 class LibraryPanel(QWidget):
-    load_requested = Signal(int, str)   # deck, ruta
+    load_requested = Signal(int, str, object)   # deck, ruta, contexto (playlist_id, fila) o None
+    manage_requested = Signal()                 # abrir la pestaña Playlists
     status_message = Signal(str)
 
     FOCUS_TREE, FOCUS_PLAYLISTS, FOCUS_TRACKS = 0, 1, 2
@@ -166,18 +169,20 @@ class LibraryPanel(QWidget):
         pl = QVBoxLayout(pl_box)
         pl.setContentsMargins(0, 0, 0, 0)
         hdr = QHBoxLayout()
-        hdr.addWidget(QLabel("LISTAS DE REPRODUCCIÓN"), 1)
-        for text, tip, fn in (("+", "Nueva lista", self.new_playlist), ("✎", "Renombrar", self.rename_playlist),
-                              ("\U0001F5D1", "Eliminar lista", self.delete_playlist)):
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            b.setFixedWidth(34)
-            b.clicked.connect(fn)
-            hdr.addWidget(b)
+        hdr.addWidget(QLabel("PLAYLISTS"), 1)
+        nb = QPushButton("+")
+        nb.setToolTip("Nueva playlist")
+        nb.setFixedWidth(34)
+        nb.clicked.connect(self.new_playlist)
+        hdr.addWidget(nb)
+        mg = QPushButton("Administrar \u203A")
+        mg.setToolTip("Abrir la pestaña Playlists (renombrar, ordenar, reproducción continua…)")
+        mg.clicked.connect(self.manage_requested)
+        hdr.addWidget(mg)
         pl.addLayout(hdr)
         self.playlists = PlaylistList()
         self.playlists.itemClicked.connect(lambda it: (self.open_playlist(it.data(PL_ROLE)), self.set_focus(self.FOCUS_PLAYLISTS)))
-        self.playlists.itemDoubleClicked.connect(lambda it: self.rename_playlist())
+        self.playlists.itemDoubleClicked.connect(lambda it: self.manage_requested.emit())
         self.playlists.tracks_dropped.connect(self._add_to_playlist)
         pl.addWidget(self.playlists)
         left.addWidget(pl_box)
@@ -221,7 +226,7 @@ class LibraryPanel(QWidget):
         rl.addWidget(self.missing_bar)
         self.tracks = TrackTable()
         self.tracks.doubleClicked.connect(lambda idx: self._load_row(idx.row(), None))
-        self.tracks.clicked.connect(lambda *_: self.set_focus(self.FOCUS_TRACKS))
+        self.tracks.cellClicked.connect(self._cell_clicked)
         self.tracks.files_dropped.connect(self._files_dropped_on_tracks)
         self.tracks.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tracks.customContextMenuRequested.connect(self._track_menu)
@@ -249,6 +254,7 @@ class LibraryPanel(QWidget):
         self._saved_timer = QTimer(self, singleShot=True, interval=1500)
         self._saved_timer.timeout.connect(lambda: self.saved_label.setText("\u2714 Guardado automático"))
         self.store.on_saved = self._flash_saved
+        self.store.subscribe(self._on_store_changed)
         self.reload_playlists()
         self._show_folder(start_folder)
         self.set_focus(self.FOCUS_TREE)
@@ -378,6 +384,14 @@ class LibraryPanel(QWidget):
             self.tracks.setItem(r, 3, QTableWidgetItem(fmt_time(info.duration_s) if info.duration_s else ""))
             n = self.store.hotcue_count(p)
             self.tracks.setItem(r, 4, QTableWidgetItem("\u25C6 " * n if n else ""))
+            more = QTableWidgetItem(MORE)
+            more.setTextAlignment(Qt.AlignCenter)
+            more.setToolTip("Más opciones: añadir a una playlist, quitar, cargar\u2026")
+            f = more.font()
+            f.setPointSize(14)
+            f.setBold(True)
+            more.setFont(f)
+            self.tracks.setItem(r, 5, more)
             if not Path(p).exists():
                 red = QBrush(QColor("#ff6b6b"))
                 for c in range(5):
@@ -392,15 +406,18 @@ class LibraryPanel(QWidget):
             hay = " ".join((self.tracks.item(r, c).text() if self.tracks.item(r, c) else "") for c in (1, 2)).lower()
             self.tracks.setRowHidden(r, bool(t) and t not in hay)
 
+    def _context(self, row: int):
+        return (self.source[1], row) if self.source[0] == "playlist" else None
+
     def _load_row(self, row: int, deck: Optional[int]) -> None:
         item = self.tracks.item(row, 1)
         if item:
-            self.load_requested.emit(-1 if deck is None else deck, item.data(Qt.UserRole))
+            self.load_requested.emit(-1 if deck is None else deck, item.data(Qt.UserRole), self._context(row))
 
     def load_selected(self, deck: int) -> None:
-        paths = self.tracks.selected_paths()
-        if paths:
-            self.load_requested.emit(deck, paths[0])
+        rows = self._selected_rows()
+        if rows:
+            self._load_row(rows[0], deck)
 
     # ------------------------------------------------------------------ listas
     def reload_playlists(self) -> None:
@@ -514,19 +531,46 @@ class LibraryPanel(QWidget):
         self.tracks.selectRow(new)
 
     def _track_menu(self, pos) -> None:
+        row = self.tracks.rowAt(pos.y())
+        self._open_track_menu(row, self.tracks.viewport().mapToGlobal(pos))
+
+    def _cell_clicked(self, row: int, col: int) -> None:
+        self.set_focus(self.FOCUS_TRACKS)
+        if col == 5:
+            rect = self.tracks.visualItemRect(self.tracks.item(row, col))
+            self._open_track_menu(row, self.tracks.viewport().mapToGlobal(rect.bottomLeft()))
+
+    def _open_track_menu(self, row: int, global_pos) -> None:
+        if row < 0:
+            return
+        if row not in self._selected_rows():
+            self.tracks.selectRow(row)
+        rows = self._selected_rows()
         paths = self.tracks.selected_paths()
         if not paths:
             return
-        menu = QMenu(self)
-        menu.addAction("Cargar en deck A", lambda: self.load_requested.emit(0, paths[0]))
-        menu.addAction("Cargar en deck B", lambda: self.load_requested.emit(1, paths[0]))
-        sub = menu.addMenu("Agregar a lista")
-        for p in self.store.playlists:
-            sub.addAction(p.name, lambda pid=p.id: self._add_to_playlist(pid, paths))
-        sub.addAction("+ Nueva lista…", lambda: self._new_with(paths))
+        in_playlist = self.source[0] == "playlist"
+        menu = build_track_menu(
+            self, self.store, paths, status=self.status_message.emit,
+            load=lambda d: self._load_row(rows[0], d),
+            current_playlist=self.source[1] if in_playlist else None,
+            remove_from_current=self._remove_selected if in_playlist else None)
+        menu.exec(global_pos)
+
+    def _on_store_changed(self, kind: str) -> None:
+        if kind != "playlists":
+            return
+        self.reload_playlists()
         if self.source[0] == "playlist":
-            menu.addAction("Quitar de esta lista", self._remove_selected)
-        menu.exec(self.tracks.viewport().mapToGlobal(pos))
+            if self.store.get(self.source[1]):
+                rows = self._selected_rows()
+                self.open_playlist(self.source[1])
+                for r in rows:
+                    if r < self.tracks.rowCount():
+                        self.tracks.selectRow(r)
+            else:
+                self._show_folder(str(Path.home()))
+        self.check_missing()
 
     # ------------------------------------------------------------------ biblioteca: guardado y mantenimiento
     def _flash_saved(self) -> None:

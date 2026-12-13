@@ -35,6 +35,9 @@ DEFAULTS: dict[str, Any] = {
         "last_folder": str(default_music_dir()),
         "master_volume": 1.0,
     },
+    "playlists": {                    # reproducción continua (pestaña Playlists)
+        "deck": 0, "continue": True, "repeat": False, "next_playlist": False, "shuffle": False,
+    },
     "midi": {
         "port": "",                   # "" = autodetectar (DDJ / Pioneer)
         "mapping": "pioneer_ddj_flx4_400.json",

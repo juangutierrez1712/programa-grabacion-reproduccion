@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QMainWindow, QMessageBox, QStatusBar, QTabWidget
 from .. import APP_NAME, __version__
 from ..settings import Settings
 from .player_tab import PlayerTab
+from .playlists_tab import PlaylistsTab
 from .record_tab import RecordTab
 
 
@@ -17,12 +18,17 @@ class MainWindow(QMainWindow):
         self.resize(1360, 860)
         self.tabs = QTabWidget()
         self.player = PlayerTab(settings)
-        self.recorder = RecordTab(settings, self.player.load_track)
+        self.recorder = RecordTab(settings, lambda d, p: self.player.load_track(d, p))
+        self.playlists = PlaylistsTab(self.player.store, self.player)
         self.tabs.addTab(self.recorder, "●  Grabación")
         self.tabs.addTab(self.player, "♫  Reproducción")
+        self.tabs.addTab(self.playlists, "☰  Playlists")
+        # la perilla BROWSE navega la pestaña visible (Playlists o Reproducción)
+        self.player.browse_provider = lambda: self.playlists if self.tabs.currentWidget() is self.playlists else None
+        self.player.manage_playlists.connect(lambda: self.tabs.setCurrentWidget(self.playlists))
         self.setCentralWidget(self.tabs)
         self.setStatusBar(QStatusBar())
-        for tab in (self.player, self.recorder):
+        for tab in (self.player, self.recorder, self.playlists):
             tab.status_message.connect(lambda m: self.statusBar().showMessage(m, 8000))
         self.player.start()
 

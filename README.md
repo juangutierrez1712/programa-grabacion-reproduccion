@@ -5,7 +5,9 @@ Aplicación de escritorio para Windows con dos secciones:
 * **Grabación**: graba *solo* el audio del sistema (WASAPI loopback), sin pérdida de calidad,
   y **detiene la grabación automáticamente cuando termina la canción**. Cada canción se guarda
   como **WAV** (sin pérdida) o **MP3** (320 kbps). Botón **DETENER** para parar a mano.
-* **Reproducción**: dos decks con CUE y **8 HOT CUEs**, listas de reproducción propias,
+* **Playlists**: pestaña propia para crear, renombrar, duplicar, ordenar y reproducir listas, con
+  reproducción continua, bucle, salto a la siguiente playlist y aleatorio. Menú **⋮** por canción.
+* **Reproducción**: dos decks con CUE y **8 HOT CUEs**, waveform con zoom y **audio scrubbing**,
   explorador de archivos y control con un **controlador Pioneer DJ (DDJ-FLX4 / DDJ-400)**:
   botones que se iluminan, perilla BROWSE para navegar listas y carpetas, botones LOAD y pads.
 
@@ -31,7 +33,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.2.0.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.3.0.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -93,6 +95,49 @@ panel de volumen): Spotify, Chrome/Edge, Firefox, el Reproductor de Windows, Tid
   agregar pistas arrastrando, ordenar ▲▼, quitar) y **tabla de pistas** con búsqueda.
 * **Decks A y B**: PLAY/PAUSA, CUE estilo CDJ, 8 HOT CUEs (se guardan por pista), volumen, tempo
   (±8 %, varispeed), crossfader y master. Arrastra archivos a un deck para cargarlos.
+
+### Waveform y audio scrubbing
+
+Arriba de los decks hay un waveform grande por deck, como en Serato: el cabezal (línea blanca) queda
+fijo en el centro y la onda avanza. Los colores indican el contenido: **rojo/naranja = graves** (bombo,
+bajo), **verde/amarillo = medios**, **azul = agudos**.
+
+* **Arrastrar** con el ratón o el trackpad (clic + arrastre): recorres la canción **oyéndola**, hacia
+  adelante o hacia atrás. Al soltar sigue sonando si estaba sonando.
+* **Rueda o dos dedos** en el trackpad: ajuste fino audible. **Shift** = pasos más grandes.
+* **Ctrl + rueda** o los botones **+ / −**: zoom (de 2 a 32 segundos visibles).
+* El tiempo exacto (con milésimas) aparece junto al cabezal; los HOT CUEs se ven como líneas de color
+  numeradas y el CUE como un triángulo blanco.
+* **Para poner un HOT CUE exacto**: arrastra hasta el punto y, sin soltar (o justo después), pulsa un pad
+  vacío; el hot cue queda donde está el cabezal.
+* El **jog** del controlador en pausa también hace scrubbing audible.
+
+### Pestaña Playlists
+
+* **＋ Nueva, ✎ Renombrar, ⧉ Duplicar, 🗑 Eliminar** (no borra los archivos de música) y ▲▼ para
+  ordenar las playlists. Importar/Exportar **M3U**.
+* **▶ Reproducir** (en Deck A o B) desde la canción seleccionada; ⏮ ⏯ ⏭ para moverse en la cola.
+* Modos de reproducción:
+  * **⟳ Continuar**: al terminar una canción sigue la siguiente.
+  * **🔁 Repetir lista**: la playlist suena en bucle.
+  * **⇥ Siguiente playlist**: al terminar la lista sigue con la de abajo. Excluye a «Repetir lista».
+  * **🔀 Aleatorio**: orden aleatorio sin repetir.
+  La siguiente canción se **precarga** 25 s antes del final para que el cambio sea inmediato. Las
+  canciones cuyo archivo no existe se saltan.
+* **⋮** al lado derecho de cada canción (también en Reproducción): *Añadir a playlist ▸* (marca ✔
+  donde ya está), *Nueva playlist…*, *Quitar de esta playlist*, *Quitar de otra playlist ▸*,
+  *Reproducir desde aquí*, *Cargar en deck A/B*, *Mostrar en la carpeta*.
+* Añadir canciones o carpetas (con botones o arrastrándolas), ▲▼ para reordenar, *Ordenar ▾* (título,
+  artista, duración, archivo, invertir, mezclar), *Quitar duplicados*, búsqueda dentro de la lista y
+  duración total.
+* Los decks muestran de qué playlist viene la canción (p. ej. «♫ Fiesta · 3/12 ⟳»).
+
+### Perilla BROWSE en las dos pestañas
+
+BROWSE y LOAD actúan sobre la pestaña que esté visible:
+* **Reproducción**: explorador / playlists / pistas (como antes).
+* **Playlists**: girar = moverse entre playlists o canciones; pulsar = entrar en la playlist / volver;
+  LOAD = cargar la canción seleccionada (o la primera de la playlist) en ese deck, dentro de la cola.
 
 ### Biblioteca: guardado automático (como Serato / rekordbox)
 

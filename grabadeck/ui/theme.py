@@ -30,6 +30,12 @@ QPushButton#recButton {{ background: #3a1218; border: 2px solid #7a2430; color: 
 QPushButton#recButton[lit="true"] {{ background: {REC_RED}; border: 2px solid #ffd0d6; color: white; }}
 QPushButton#saveButton {{ font-size: 12pt; font-weight: 700; min-height: 54px; border-radius: 27px; }}
 QPushButton#saveButton[lit="true"] {{ background: #1f3d2a; border: 2px solid #3dff8a; color: #d9ffe8; }}
+QPushButton:checked {{ background: #1f3d2a; border: 2px solid #3dff8a; color: #d9ffe8; }}
+QPushButton[deck="0"]:checked {{ background: #12364a; border: 2px solid {ACCENT_A}; color: #e6f7ff; }}
+QPushButton[deck="1"]:checked {{ background: #4a2a12; border: 2px solid {ACCENT_B}; color: #fff0e6; }}
+QPushButton#bigPlay {{ background: #1fd17a; color: #07130c; font-weight: 800; font-size: 11pt; border: none;
+                      border-radius: 17px; padding: 7px 18px; }}
+QPushButton#bigPlay:hover {{ background: #3dff8a; }}
 QPushButton#stopButton {{ font-size: 12pt; font-weight: 700; min-height: 54px; border-radius: 27px; }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: #1c2028; border: 1px solid #343b48;
     border-radius: 5px; padding: 4px 6px; }}

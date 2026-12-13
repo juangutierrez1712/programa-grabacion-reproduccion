@@ -36,6 +36,7 @@ class LibraryStore:
         self.playlists: list[Playlist] = []
         self.cues: dict[str, dict] = {}
         self.on_saved = None          # callback opcional (la UI muestra "Guardado")
+        self._listeners: list = []
         self.load()
         self.auto_backup()
 
@@ -49,7 +50,11 @@ class LibraryStore:
                           for p in raw.get("playlists", [])]
         self.cues = dict(raw.get("cues", {}))
 
-    def save(self) -> None:
+    def subscribe(self, fn) -> None:
+        """fn(kind) se llama tras cada cambio: kind = "playlists" o "cues"."""
+        self._listeners.append(fn)
+
+    def save(self, kind: str = "playlists") -> None:
         data = {
             "version": 1,
             "playlists": [{"id": p.id, "name": p.name, "tracks": p.tracks} for p in self.playlists],
@@ -63,6 +68,11 @@ class LibraryStore:
                 self.on_saved()
             except Exception:
                 pass
+        for fn in list(self._listeners):
+            try:
+                fn(kind)
+            except Exception as exc:
+                print("[biblioteca] aviso de cambio falló:", exc)
 
     # ------------------------------------------------------------------ copias de seguridad
     @property
@@ -240,6 +250,76 @@ class LibraryStore:
             self.save()
 
     # ------------------------------------------------------------------ cues
+    def duplicate(self, playlist_id: str) -> Optional[Playlist]:
+        pl = self.get(playlist_id)
+        if not pl:
+            return None
+        copy = Playlist(f"{pl.name} (copia)", list(pl.tracks))
+        self.playlists.insert(self.playlists.index(pl) + 1, copy)
+        self.save()
+        return copy
+
+    def move_playlist(self, playlist_id: str, step: int) -> None:
+        pl = self.get(playlist_id)
+        if not pl:
+            return
+        i = self.playlists.index(pl)
+        j = max(0, min(len(self.playlists) - 1, i + step))
+        if i != j:
+            self.playlists.insert(j, self.playlists.pop(i))
+            self.save()
+
+    def remove_duplicates(self, playlist_id: str) -> int:
+        pl = self.get(playlist_id)
+        if not pl:
+            return 0
+        seen, keep = set(), []
+        for t in pl.tracks:
+            k = str(Path(t)).lower()
+            if k not in seen:
+                seen.add(k)
+                keep.append(t)
+        n = len(pl.tracks) - len(keep)
+        pl.tracks = keep
+        self.save()
+        return n
+
+    def sort(self, playlist_id: str, key: str) -> None:
+        """key: titulo, artista, duracion, archivo, aleatorio, invertir."""
+        import random
+        from .scanner import track_info
+        pl = self.get(playlist_id)
+        if not pl:
+            return
+        if key == "aleatorio":
+            random.shuffle(pl.tracks)
+        elif key == "invertir":
+            pl.tracks.reverse()
+        else:
+            def k(t):
+                info = track_info(t)
+                return {"titulo": info.title.lower(), "artista": (info.artist.lower(), info.title.lower()),
+                        "duracion": info.duration_s, "archivo": Path(t).name.lower()}[key]
+            pl.tracks.sort(key=k)
+        self.save()
+
+    def remove_path(self, playlist_id: str, path: str) -> bool:
+        """Quita la primera aparición de ``path`` en la lista."""
+        pl = self.get(playlist_id)
+        if pl and path in pl.tracks:
+            pl.tracks.remove(path)
+            self.save()
+            return True
+        return False
+
+    def playlists_containing(self, path: str) -> list[Playlist]:
+        return [p for p in self.playlists if path in p.tracks]
+
+    def total_duration(self, playlist_id: str) -> float:
+        from .scanner import track_info
+        pl = self.get(playlist_id)
+        return sum(track_info(t).duration_s for t in pl.tracks) if pl else 0.0
+
     def hotcue_count(self, path: str) -> int:
         entry = self.cues.get(str(Path(path)))
         return 0 if not entry else sum(1 for h in entry.get("hotcues", []) if h is not None)
@@ -251,4 +331,4 @@ class LibraryStore:
     def save_cues(self, path: str, cue_s: float, hotcues: list) -> None:
         self.cues[str(Path(path))] = {"cue": round(cue_s, 4),
                                       "hotcues": [None if h is None else round(h, 4) for h in hotcues]}
-        self.save()
+        self.save("cues")

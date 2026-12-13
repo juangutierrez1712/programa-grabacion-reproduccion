@@ -7,6 +7,7 @@ bajo el GIL), y la carga de pista se protege con un candado.
 from __future__ import annotations
 
 import threading
+import time
 from typing import Optional
 
 import numpy as np
@@ -34,6 +35,12 @@ class Deck:
         self._preview: Optional[str] = None   # "cue" o "hotcueN" mientras se mantiene pulsado
         self._preview_return = 0.0
         self._lock = threading.Lock()
+        self.scrubbing = False
+        self.scrub_was_playing = False
+        self.scrub_target = 0.0
+        self.scrub_source = ""
+        self.scrub_touched = 0.0
+        self._scrub_rate = 0.0
 
     # ------------------------------------------------------------------ estado
     @property
@@ -114,6 +121,8 @@ class Deck:
     def cue_press(self) -> None:
         if not self.loaded:
             return
+        if self.scrubbing:
+            self.scrub_end()
         if self.playing:
             self.playing = False
             self.pos = self.cue_point
@@ -135,6 +144,11 @@ class Deck:
         """Devuelve 'set' si se creó el hot cue o 'jump' si se saltó a él."""
         if not self.loaded or not (0 <= i < N_HOTCUES):
             return ""
+        if self.scrubbing:
+            if self.hotcues[i] is None:   # crear el hot cue justo donde está el cabezal del scrub
+                self.hotcues[i] = self.scrub_target / self.sr
+                return "set"
+            self.scrub_end()
         if self.hotcues[i] is None:
             self.hotcues[i] = self.pos / self.sr
             return "set"
@@ -156,6 +170,50 @@ class Deck:
         if 0 <= i < N_HOTCUES:
             self.hotcues[i] = None
 
+    # ------------------------------------------------------------------ scrubbing
+    # Mientras se arrastra el waveform (o se gira el jog en pausa) el deck "persigue"
+    # la posición objetivo a la velocidad del arrastre: se oye el audio hacia
+    # adelante o hacia atrás, como un vinilo.
+    def scrub_begin(self, source: str = "mouse") -> None:
+        if not self.loaded:
+            return
+        if not self.scrubbing:
+            self.scrub_was_playing = self.playing
+            self._scrub_rate = 0.0
+        self.scrub_target = self.pos
+        self.scrubbing = True
+        self.scrub_source = source
+        self._preview = None
+
+    def scrub_to(self, seconds: float) -> None:
+        if self.scrubbing and self.loaded:
+            self.scrub_target = float(np.clip(seconds * self.sr, 0, len(self.audio) - 1))
+            self.scrub_touched = time.monotonic()
+
+    def scrub_by(self, delta_s: float) -> None:
+        if self.scrubbing and self.loaded:
+            self.scrub_to(self.scrub_target / self.sr + delta_s)
+
+    def scrub_end(self) -> None:
+        if not self.scrubbing:
+            return
+        self.pos = self.scrub_target
+        self.scrubbing = False
+        self.ended = False
+        self.playing = self.scrub_was_playing
+
+    def scrub_idle_check(self, timeout: float = 0.18) -> None:
+        """El scrub del jog termina solo cuando se deja de girar."""
+        if self.scrubbing and self.scrub_source in ("jog", "wheel") and time.monotonic() - self.scrub_touched > timeout:
+            self.scrub_end()
+
+    def nudge(self, seconds: float) -> None:
+        """Ajuste fino de la posición (rueda del ratón / flechas)."""
+        if self.scrubbing:
+            self.scrub_by(seconds)
+        else:
+            self.seek(self.position_s + seconds)
+
     # ------------------------------------------------------------------ jog
     def jog(self, delta: int, mode: str = "bend") -> None:
         """delta: ticks relativos del jog (+ adelante, - atrás)."""
@@ -163,14 +221,33 @@ class Deck:
             return
         if mode == "search":
             self.seek(self.position_s + delta * 0.25)
-        elif self.playing:
+        elif self.playing and not self.scrubbing:
             k = 0.004 if mode == "bend" else 0.02
             self.bend = float(np.clip(self.bend + delta * k, -0.9, 0.9))
         else:
-            self.seek(self.position_s + delta * (0.0025 if mode == "scratch" else 0.01))
+            # en pausa: scrubbing audible (se escucha mientras giras)
+            if not self.scrubbing:
+                self.scrub_begin("jog")
+            self.scrub_by(delta * (0.0025 if mode == "scratch" else 0.006))
 
     # ------------------------------------------------------------------ audio
+    def _read(self, audio: np.ndarray, start: float, rate: float, n: int) -> np.ndarray:
+        """Lee n muestras desde ``start`` avanzando ``rate`` por muestra (puede ser negativo)."""
+        out = np.zeros((n, 2), dtype=np.float32)
+        length = len(audio)
+        idx = start + np.arange(n) * rate
+        valid = (idx >= 0) & (idx < length - 1)
+        if not valid.any():
+            return out
+        iv = idx[valid]
+        i0 = iv.astype(np.int64)
+        frac = (iv - i0)[:, None].astype(np.float32)
+        out[valid] = audio[i0] * (1 - frac) + audio[i0 + 1] * frac
+        return out
+
     def render(self, n: int) -> np.ndarray:
+        if self.scrubbing and self.audio is not None:
+            return self._render_scrub(n)
         out = np.zeros((n, 2), dtype=np.float32)
         if not self.playing or self.audio is None:
             self.peak *= 0.8
@@ -190,18 +267,43 @@ class Deck:
                 out[: len(chunk)] = chunk
                 self.pos = p + len(chunk)
             else:
-                idx = self.pos + np.arange(n) * rate
-                valid = idx < length - 1
-                idx = idx[valid]
-                i0 = idx.astype(np.int64)
-                frac = (idx - i0)[:, None].astype(np.float32)
-                out[: len(idx)] = audio[i0] * (1 - frac) + audio[i0 + 1] * frac
+                out = self._read(audio, self.pos, rate, n)
                 self.pos = float(self.pos + n * rate)
             if self.pos >= length - 1:
                 self.pos = float(length - 1)
                 self.playing = False
                 self.ended = True
                 self._preview = None
+        out *= self.volume
+        self.peak = max(float(np.max(np.abs(out))) if out.size else 0.0, self.peak * 0.8)
+        return out
+
+    def _render_scrub(self, n: int) -> np.ndarray:
+        with self._lock:
+            audio = self.audio
+            if audio is None:
+                return np.zeros((n, 2), dtype=np.float32)
+            # velocidad = distancia al objetivo, suavizada (evita "clics"), máx. 4x
+            want = float(np.clip((self.scrub_target - self.pos) / n, -4.0, 4.0))
+            rate = 0.55 * self._scrub_rate + 0.45 * want
+            if abs(rate) < 0.02 and abs(self.scrub_target - self.pos) < n * 0.02:
+                rate = 0.0
+            # rampa de velocidad dentro del bloque
+            ramp = np.linspace(self._scrub_rate, rate, n, dtype=np.float64)
+            idx = self.pos + np.cumsum(ramp)
+            self._scrub_rate = rate
+            length = len(audio)
+            out = np.zeros((n, 2), dtype=np.float32)
+            valid = (idx >= 0) & (idx < length - 1)
+            if valid.any():
+                iv = idx[valid]
+                i0 = iv.astype(np.int64)
+                frac = (iv - i0)[:, None].astype(np.float32)
+                out[valid] = audio[i0] * (1 - frac) + audio[i0 + 1] * frac
+            self.pos = float(np.clip(idx[-1], 0, length - 1))
+            # a velocidad muy baja el audio se atenúa (como un vinilo casi detenido)
+            speed = np.abs(ramp)[:, None].astype(np.float32)
+            out *= np.clip(speed * 2.5, 0.0, 1.0)
         out *= self.volume
         self.peak = max(float(np.max(np.abs(out))) if out.size else 0.0, self.peak * 0.8)
         return out
