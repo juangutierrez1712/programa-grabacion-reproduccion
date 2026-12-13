@@ -74,8 +74,14 @@ class RecordTab(QWidget):
         self.stop_btn.setObjectName("stopButton")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(lambda: self.recorder.stop("manual"))
+        self.save_btn = QPushButton("\U0001F4BE  GUARDAR COMO…")
+        self.save_btn.setObjectName("saveButton")
+        self.save_btn.setToolTip("Guarda la grabación seleccionada (o la última) como WAV o MP3 donde tú elijas")
+        self.save_btn.setEnabled(False)
+        self.save_btn.clicked.connect(self._save_target)
         btns.addWidget(self.rec_btn, 2)
         btns.addWidget(self.stop_btn, 1)
+        btns.addWidget(self.save_btn, 2)
         left.addLayout(btns)
 
         self.meter = LevelMeter()
@@ -108,7 +114,18 @@ class RecordTab(QWidget):
         for c in (1, 2, 3):
             h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         self.table.cellDoubleClicked.connect(self._rename)
+        self.table.itemSelectionChanged.connect(self._update_save_button)
         left.addWidget(self.table, 1)
+        saved_row = QHBoxLayout()
+        self.lbl_saved = QLabel("")
+        self.lbl_saved.setProperty("class", "muted")
+        saved_row.addWidget(self.lbl_saved, 1)
+        self.show_btn = QPushButton("\U0001F4C2 Mostrar en la carpeta")
+        self.show_btn.hide()
+        self.show_btn.clicked.connect(lambda: self._show_in_folder(self._last_saved))
+        saved_row.addWidget(self.show_btn)
+        left.addLayout(saved_row)
+        self._last_saved = ""
 
         # ---- ajustes
         right = QVBoxLayout()
@@ -262,6 +279,7 @@ class RecordTab(QWidget):
         self.rec_btn.setText("●  GRABANDO…")
         self.rec_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+
         self.device.setEnabled(False)
         self.lbl_state.setText("Esperando audio… (dale play a tu música)")
         self.status_message.emit(f"Grabando a {backend.sample_rate} Hz, {backend.channels} canales, float 32 bits.")
@@ -294,6 +312,7 @@ class RecordTab(QWidget):
     def _on_segment(self, seg: Segment) -> None:
         self.segments.append(seg)
         self._add_row(seg)
+        self._update_save_button()
         label = "Fragmento corto guardado aparte" if seg.fragment else f"Canción terminada: {seg.display_name()}"
         self.status_message.emit(label)
         if self.auto_save.isChecked() and not seg.fragment:
@@ -311,12 +330,15 @@ class RecordTab(QWidget):
         if reason == "auto":
             self.lbl_state.setText("✔ Fin de canción detectado: grabación detenida")
             if not self.auto_save.isChecked():
-                self.status_message.emit("La canción terminó. Guárdala como WAV o MP3 en la lista de abajo.")
+                self.status_message.emit("La canción terminó. Pulsa «GUARDAR COMO…» para elegir dónde y en qué formato guardarla.")
         elif reason.startswith("error"):
             self.lbl_state.setText("Error en la captura")
             QMessageBox.critical(self, "Error de captura", reason)
         else:
             self.lbl_state.setText("Grabación detenida")
+        if self.table.rowCount():
+            self.table.selectRow(self.table.rowCount() - 1)
+        self._update_save_button()
 
     # ------------------------------------------------------------------ tabla
     def _row_of(self, seg: Segment) -> int:
@@ -337,10 +359,17 @@ class RecordTab(QWidget):
         cell = QWidget()
         lay = QHBoxLayout(cell)
         lay.setContentsMargins(2, 2, 2, 2)
-        for text, fn in (("WAV", lambda s=seg: self.save_as(s, "wav")), ("MP3", lambda s=seg: self.save_as(s, "mp3")),
-                         ("▶ Deck A", lambda s=seg: self._preview(s)), ("✕", lambda s=seg: self._remove(s))):
+        for text, tip, fn in (
+                ("\U0001F4BE Guardar como…", "Elegir carpeta, nombre y formato (WAV o MP3)", lambda s=seg: self.save_as(s)),
+                ("\U0001F4C2", "Mostrar el archivo guardado en el Explorador", lambda s=seg: self._show_in_folder(s.exported[-1] if s.exported else "")),
+                ("▶ Deck A", "Escuchar en el deck A", lambda s=seg: self._preview(s)),
+                ("✕", "Descartar esta grabación", lambda s=seg: self._remove(s))):
             b = QPushButton(text)
+            b.setToolTip(tip)
             b.clicked.connect(fn)
+            if text == "\U0001F4C2":
+                b.setEnabled(False)
+                b.setObjectName(f"folder-{seg.id}")
             lay.addWidget(b)
         self.table.setCellWidget(r, 3, cell)
         self.table.resizeRowsToContents()
@@ -358,14 +387,44 @@ class RecordTab(QWidget):
                 seg.artist, seg.title = "", text.strip()
             self.table.item(row, 0).setText(seg.display_name())
 
-    def save_as(self, seg: Segment, fmt: str) -> None:
+    FILTERS = {"wav": "WAV sin pérdida (*.wav)", "mp3": "MP3 comprimido (*.mp3)"}
+
+    def _target_segment(self) -> Optional[Segment]:
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        row = rows[0] if rows else self.table.rowCount() - 1
+        if row < 0:
+            return None
+        seg_id = self.table.item(row, 0).data(Qt.UserRole)
+        return next((s for s in self.segments if s.id == seg_id), None)
+
+    def _update_save_button(self) -> None:
+        seg = self._target_segment()
+        self.save_btn.setEnabled(seg is not None)
+        # brilla mientras haya una grabación terminada sin guardar
+        set_lit(self.save_btn, seg is not None and not seg.exported)
+
+    def _save_target(self) -> None:
+        seg = self._target_segment()
+        if seg:
+            self.save_as(seg)
+
+    def save_as(self, seg: Segment, fmt: Optional[str] = None) -> None:
+        """Diálogo «Guardar como»: el usuario elige carpeta, nombre y formato (WAV o MP3)."""
+        fmt = fmt or self.rs.get("last_save_format", "wav")
         start_dir = self.rs.get("last_export_dir") or str(Path.home())
         suggested = str(Path(start_dir) / f"{safe_filename(seg.display_name())}.{fmt}")
-        filt = "WAV (*.wav)" if fmt == "wav" else "MP3 (*.mp3)"
-        path, _ = QFileDialog.getSaveFileName(self, f"Guardar como {fmt.upper()}", suggested, filt)
-        if path:
-            self.rs["last_export_dir"] = str(Path(path).parent)
-            self._export(seg, path, fmt)
+        order = [fmt] + [f for f in ("wav", "mp3") if f != fmt]
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Guardar grabación como…", suggested, ";;".join(self.FILTERS[f] for f in order), self.FILTERS[fmt])
+        if not path:
+            return
+        ext = Path(path).suffix.lower().lstrip(".")
+        if ext not in ("wav", "mp3"):
+            ext = "mp3" if chosen == self.FILTERS["mp3"] else "wav"
+            path = str(Path(path).with_suffix(f".{ext}"))
+        self.rs["last_export_dir"] = str(Path(path).parent)
+        self.rs["last_save_format"] = ext
+        self._export(seg, path, ext)
 
     def _export(self, seg: Segment, path, fmt: str) -> None:
         self.status_message.emit(f"Exportando {Path(path).name}…")
@@ -388,7 +447,28 @@ class RecordTab(QWidget):
         r = self._row_of(seg)
         if r >= 0:
             self.table.item(r, 0).setText(seg.display_name() + "  ✔")
+            self.table.item(r, 0).setToolTip("Guardado en:\n" + "\n".join(seg.exported))
+            btn = self.table.cellWidget(r, 3).findChild(QPushButton, f"folder-{seg.id}")
+            if btn:
+                btn.setEnabled(True)
+        self._last_saved = path
+        self.lbl_saved.setText(f"✔ Guardado en: {path}")
+        self.show_btn.show()
+        self._update_save_button()
         self.status_message.emit(f"Guardado: {path}")
+
+    @staticmethod
+    def _show_in_folder(path: str) -> None:
+        if not path:
+            return
+        import subprocess
+        import sys
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", str(Path(path))])
+        else:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def _preview(self, seg: Segment) -> None:
         tmp = Path(tempfile.gettempdir()) / f"grabadeck-preview-{seg.id}.wav"
@@ -406,6 +486,7 @@ class RecordTab(QWidget):
         if r >= 0:
             self.table.removeRow(r)
         self.segments = [s for s in self.segments if s.id != seg.id]
+        self._update_save_button()
 
     def unsaved_count(self) -> int:
         return sum(1 for s in self.segments if not s.exported and not s.fragment)

@@ -2,9 +2,11 @@
 import sys
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from grabadeck import APP_NAME
+from grabadeck.paths import resource_path
 from grabadeck.settings import Settings
 from grabadeck.ui.main_window import MainWindow
 from grabadeck.ui.theme import STYLESHEET
@@ -21,6 +23,9 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)
+    icon = resource_path("assets", "icon.ico")
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
     win = MainWindow(Settings())
     win.show()
     return app.exec()

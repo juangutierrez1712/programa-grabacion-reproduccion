@@ -39,6 +39,7 @@ class PlayerTab(QWidget):
         self._loading = [False, False]
         self._load_sr = [0, 0]
         self._outputs = {}
+        self._last_cues = [None, None]
         self._blink = False
         self._blink_count = 0
 
@@ -178,6 +179,10 @@ class PlayerTab(QWidget):
         if deck < 0:  # automático: el deck que no está sonando
             a, b = self.engine.decks
             deck = 1 if a.playing and not b.playing else 0
+        if not Path(path).exists():
+            self.status_message.emit(f"No se encuentra el archivo «{Path(path).name}». Usa Biblioteca \u25B8 "
+                                     "Buscar archivos perdidos.")
+            return
         dk = self.engine.decks[deck]
         if dk.playing:
             self.status_message.emit(f"El deck {'AB'[deck]} está sonando: páusalo antes de cargar otra pista.")
@@ -220,6 +225,8 @@ class PlayerTab(QWidget):
         d = self.engine.decks[deck]
         if d.loaded:
             self.store.save_cues(d.path, d.cue_point / d.sr, d.hotcues)
+            self._last_cues[deck] = (d.path, round(d.cue_point / d.sr, 3), tuple(d.hotcues))
+            self.library.refresh_cue_cell(d.path)
 
     # ------------------------------------------------------------------ salida de audio
     def _fill_outputs(self) -> None:
@@ -381,6 +388,13 @@ class PlayerTab(QWidget):
         self._blink = self._blink_count < 8          # ~2 Hz
         for i, (dk, dw) in enumerate(zip(self.engine.decks, self.deck_widgets)):
             dw.refresh(self._blink)
+            # guardado automático: si cambió el CUE o algún HOT CUE, guardarlo ya
+            if dk.loaded and self._blink_count == 0:
+                state = (dk.path, round(dk.cue_point / dk.sr, 3), tuple(dk.hotcues))
+                if state != self._last_cues[i]:
+                    if self._last_cues[i] is not None and self._last_cues[i][0] == dk.path:
+                        self._save_cues(i)
+                    self._last_cues[i] = state
             if self.midi.is_connected():
                 self.midi.led("play", i, dk.playing or (dk.loaded and self._blink))
                 self.midi.led("cue", i, dk.loaded and not dk.playing and (dk.at_cue() or self._blink))

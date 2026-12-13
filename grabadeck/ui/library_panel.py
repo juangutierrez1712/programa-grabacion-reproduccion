@@ -12,12 +12,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QBrush, QColor, QCursor, QDesktopServices
 from PySide6.QtCore import QDir, QMimeData, QModelIndex, Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QFileSystemModel, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMenu, QMessageBox, QPushButton, QSplitter, QTableWidget,
-                               QTableWidgetItem, QTreeView, QVBoxLayout, QWidget, QFileDialog)
+                               QTableWidgetItem, QTreeView, QVBoxLayout, QWidget, QFileDialog,
+                               QApplication)
 
 from ..library.scanner import fmt_time, list_folder, track_info
 from ..library.store import LibraryStore
@@ -31,8 +32,8 @@ class TrackTable(QTableWidget):
     files_dropped = Signal(list)
 
     def __init__(self):
-        super().__init__(0, 4)
-        self.setHorizontalHeaderLabels(["#", "Título", "Artista", "Duración"])
+        super().__init__(0, 5)
+        self.setHorizontalHeaderLabels(["#", "Título", "Artista", "Duración", "Hot cues"])
         self.verticalHeader().setVisible(False)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -45,6 +46,7 @@ class TrackTable(QTableWidget):
         h.setSectionResizeMode(1, QHeaderView.Stretch)
         h.setSectionResizeMode(2, QHeaderView.Stretch)
         h.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        h.setSectionResizeMode(4, QHeaderView.ResizeToContents)
 
     def selected_paths(self) -> list[str]:
         rows = sorted({i.row() for i in self.selectedIndexes()})
@@ -194,7 +196,29 @@ class LibraryPanel(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._apply_filter)
         top.addWidget(self.search)
+        self.saved_label = QLabel("\u2714 Guardado automático")
+        self.saved_label.setProperty("class", "muted")
+        self.saved_label.setToolTip("Las listas, su orden y los HOT CUEs se guardan solos al instante.\n"
+                                    "La música no se copia: se guarda la ruta de cada archivo.")
+        top.addWidget(self.saved_label)
+        self.lib_btn = QPushButton("Biblioteca \u25BE")
+        self.lib_btn.setMenu(self._build_library_menu())
+        top.addWidget(self.lib_btn)
         rl.addLayout(top)
+        self.missing_bar = QWidget()
+        mb = QHBoxLayout(self.missing_bar)
+        mb.setContentsMargins(8, 4, 8, 4)
+        self.missing_bar.setStyleSheet("background:#3a2a12; border-radius:6px;")
+        self.missing_label = QLabel("")
+        mb.addWidget(self.missing_label, 1)
+        fix = QPushButton("Buscar archivos perdidos…")
+        fix.clicked.connect(self.relocate_missing)
+        mb.addWidget(fix)
+        rm = QPushButton("Quitarlos de las listas")
+        rm.clicked.connect(self.remove_missing)
+        mb.addWidget(rm)
+        self.missing_bar.hide()
+        rl.addWidget(self.missing_bar)
         self.tracks = TrackTable()
         self.tracks.doubleClicked.connect(lambda idx: self._load_row(idx.row(), None))
         self.tracks.clicked.connect(lambda *_: self.set_focus(self.FOCUS_TRACKS))
@@ -222,9 +246,13 @@ class LibraryPanel(QWidget):
         split.setSizes([330, 800])
         left.setSizes([400, 220])
 
+        self._saved_timer = QTimer(self, singleShot=True, interval=1500)
+        self._saved_timer.timeout.connect(lambda: self.saved_label.setText("\u2714 Guardado automático"))
+        self.store.on_saved = self._flash_saved
         self.reload_playlists()
         self._show_folder(start_folder)
         self.set_focus(self.FOCUS_TREE)
+        QTimer.singleShot(500, self.check_missing)
 
     # ------------------------------------------------------------------ foco de navegación
     def _focus_widgets(self):
@@ -348,6 +376,14 @@ class LibraryPanel(QWidget):
             self.tracks.setItem(r, 1, title)
             self.tracks.setItem(r, 2, QTableWidgetItem(info.artist))
             self.tracks.setItem(r, 3, QTableWidgetItem(fmt_time(info.duration_s) if info.duration_s else ""))
+            n = self.store.hotcue_count(p)
+            self.tracks.setItem(r, 4, QTableWidgetItem("\u25C6 " * n if n else ""))
+            if not Path(p).exists():
+                red = QBrush(QColor("#ff6b6b"))
+                for c in range(5):
+                    it = self.tracks.item(r, c)
+                    it.setForeground(red)
+                    it.setToolTip(f"Archivo no encontrado:\n{p}\nUsa Biblioteca \u25B8 Buscar archivos perdidos.")
         self._apply_filter(self.search.text())
 
     def _apply_filter(self, text: str) -> None:
@@ -491,3 +527,126 @@ class LibraryPanel(QWidget):
         if self.source[0] == "playlist":
             menu.addAction("Quitar de esta lista", self._remove_selected)
         menu.exec(self.tracks.viewport().mapToGlobal(pos))
+
+    # ------------------------------------------------------------------ biblioteca: guardado y mantenimiento
+    def _flash_saved(self) -> None:
+        self.saved_label.setText("\u2714 Guardado")
+        self.saved_label.setStyleSheet("color:#3dff8a;")
+        self._saved_timer.start()
+        QTimer.singleShot(1500, lambda: self.saved_label.setStyleSheet(""))
+
+    def refresh_current(self) -> None:
+        if self.source[0] == "playlist":
+            self.open_playlist(self.source[1])
+        else:
+            self._show_folder(self.source[1])
+
+    def _build_library_menu(self) -> QMenu:
+        m = QMenu(self)
+        m.addAction("Buscar archivos perdidos (reubicar)…", self.relocate_missing)
+        m.addAction("Quitar de las listas las pistas no encontradas", self.remove_missing)
+        m.addSeparator()
+        m.addAction("Exportar la lista abierta a M3U…", self.export_m3u)
+        m.addAction("Importar lista M3U…", self.import_m3u)
+        m.addSeparator()
+        m.addAction("Guardar copia de seguridad de la biblioteca…", self.export_backup)
+        m.addAction("Restaurar copia de seguridad…", self.import_backup)
+        m.addAction("Abrir carpeta de datos (copias automáticas)", self.open_data_folder)
+        return m
+
+    def check_missing(self) -> int:
+        missing = [p for p in self.store.missing_paths()
+                   if any(p in pl.tracks for pl in self.store.playlists)]
+        if missing:
+            self.missing_label.setText(f"\u26A0 {len(missing)} pista(s) de tus listas no se encuentran "
+                                       "(se movieron, renombraron o borraron).")
+            self.missing_bar.show()
+        else:
+            self.missing_bar.hide()
+        return len(missing)
+
+    def relocate_missing(self) -> None:
+        if not self.store.missing_paths():
+            QMessageBox.information(self, "Archivos perdidos", "Todas las pistas de la biblioteca están en su lugar.")
+            return
+        folder = QFileDialog.getExistingDirectory(
+            self, "¿Dónde está ahora tu música? (se buscará también en subcarpetas)", str(Path.home()))
+        if not folder:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            found, still = self.store.relocate(folder, progress=QApplication.processEvents)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.reload_playlists()
+        self.refresh_current()
+        self.check_missing()
+        QMessageBox.information(self, "Archivos perdidos",
+                                f"Reubicadas: {found} pista(s), con sus HOT CUEs.\nSiguen sin encontrarse: {still}.")
+
+    def remove_missing(self) -> None:
+        if QMessageBox.question(self, "Quitar pistas no encontradas",
+                                "¿Quitar de todas las listas las pistas cuyo archivo ya no existe?") != QMessageBox.Yes:
+            return
+        n = self.store.remove_missing()
+        self.reload_playlists()
+        self.refresh_current()
+        self.check_missing()
+        self.status_message.emit(f"{n} pista(s) quitada(s) de las listas.")
+
+    def export_m3u(self) -> None:
+        if self.source[0] != "playlist":
+            QMessageBox.information(self, "Exportar M3U", "Abre primero una lista de reproducción.")
+            return
+        pl = self.store.get(self.source[1])
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar lista", str(Path.home() / f"{pl.name}.m3u8"),
+                                              "Lista M3U (*.m3u8 *.m3u)")
+        if path:
+            n = self.store.export_m3u(pl.id, path)
+            self.status_message.emit(f"Lista exportada ({n} pistas): {path}")
+
+    def import_m3u(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Importar lista", str(Path.home()), "Lista M3U (*.m3u8 *.m3u)")
+        if path:
+            pl = self.store.import_m3u(path)
+            self.reload_playlists()
+            self.open_playlist(pl.id)
+            self.check_missing()
+            self.status_message.emit(f"Lista «{pl.name}» importada con {len(pl.tracks)} pistas.")
+
+    def export_backup(self) -> None:
+        import time as _t
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Guardar copia de seguridad",
+            str(Path.home() / f"GrabaDeck-biblioteca-{_t.strftime('%Y%m%d')}.json"), "Biblioteca GrabaDeck (*.json)")
+        if path:
+            self.store.export_backup(path)
+            self.status_message.emit(f"Copia de seguridad guardada: {path}")
+
+    def import_backup(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Restaurar copia de seguridad", str(self.store.backup_dir),
+                                              "Biblioteca GrabaDeck (*.json)")
+        if not path:
+            return
+        if QMessageBox.question(self, "Restaurar", "Se reemplazarán tus listas y HOT CUEs actuales por los de la "
+                                "copia (la versión actual se respalda antes). ¿Continuar?") != QMessageBox.Yes:
+            return
+        try:
+            self.store.import_backup(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Restaurar", str(exc))
+            return
+        self.reload_playlists()
+        self.refresh_current()
+        self.check_missing()
+        self.status_message.emit("Biblioteca restaurada.")
+
+    def open_data_folder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.store.path.parent)))
+
+    def refresh_cue_cell(self, path: str) -> None:
+        n = self.store.hotcue_count(path)
+        for r in range(self.tracks.rowCount()):
+            it = self.tracks.item(r, 1)
+            if it and it.data(Qt.UserRole) == path:
+                self.tracks.setItem(r, 4, QTableWidgetItem("\u25C6 " * n if n else ""))

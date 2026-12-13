@@ -28,9 +28,16 @@ pip install -r requirements.txt
 python main.py
 ```
 
-### Crear el ejecutable `.exe`
+### Crear el ejecutable `.exe` y el instalador para el cliente
 
-Doble clic en **`build_exe.bat`** → genera `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable).
+* **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.2.0.exe`: un solo archivo para enviar al
+  cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
+  Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
+  La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
+
+El logo está en `grabadeck/assets/` (`icon.ico`, `icon.png`, `logo.png`); se regenera con
+`python tools/make_icon.py` (requiere `cairocffi` y `pillow`).
 
 ### Opcional
 
@@ -45,7 +52,9 @@ Doble clic en **`build_exe.bat`** → genera `dist\GrabaDeck\GrabaDeck.exe` (car
    exactamente lo que suena por ese dispositivo.
 2. Pulsa **GRABAR** y dale *play* a la música (Spotify, YouTube, etc.). El silencio previo se recorta.
 3. Cuando la canción termina, la grabación se detiene sola y aparece en *Canciones grabadas*.
-   Pulsa **WAV** o **MP3** para guardarla (o activa *Guardar automáticamente*).
+   El botón **💾 GUARDAR COMO…** se ilumina: ábrelo, elige carpeta, nombre y tipo (**WAV** o **MP3**).
+   Cada fila tiene también su propio *Guardar como…* y 📂 para ver el archivo guardado en el Explorador.
+   (O activa *Guardar automáticamente* para que se guarde sin preguntar.)
 4. **DETENER** corta en cualquier momento (se recorta el silencio final).
 
 **Seguir grabando** (casilla): en vez de parar, cada canción siguiente queda como un archivo
@@ -84,6 +93,18 @@ panel de volumen): Spotify, Chrome/Edge, Firefox, el Reproductor de Windows, Tid
   agregar pistas arrastrando, ordenar ▲▼, quitar) y **tabla de pistas** con búsqueda.
 * **Decks A y B**: PLAY/PAUSA, CUE estilo CDJ, 8 HOT CUEs (se guardan por pista), volumen, tempo
   (±8 %, varispeed), crossfader y master. Arrastra archivos a un deck para cargarlos.
+
+### Biblioteca: guardado automático (como Serato / rekordbox)
+
+* **No se copia la música.** La app guarda la *ruta* de cada archivo, el orden de tus listas y los
+  puntos CUE/HOT CUE en `%APPDATA%\GrabaDeck\library.json`. Todo se guarda al instante (verás
+  *✔ Guardado*); al reabrir la app, listas y hot cues siguen ahí. La columna *Hot cues* muestra ◆ por cada uno.
+* **Archivos movidos, renombrados o borrados**: la pista aparece en rojo y arriba sale un aviso.
+  *Buscar archivos perdidos…* te pide la carpeta donde está ahora tu música y los reubica por nombre,
+  **conservando sus hot cues**. *Quitarlos de las listas* limpia los que ya no existen.
+* **Biblioteca ▾**: exportar/importar listas en **M3U** (las abren VLC, Serato, rekordbox, etc.),
+  guardar/restaurar una **copia de seguridad** completa (para pasar la biblioteca a otro PC) y abrir la
+  carpeta de datos. Además, cada vez que se abre la app se guarda una copia automática (las últimas 20).
 
 ### Salida de audio (por dónde suena)
 

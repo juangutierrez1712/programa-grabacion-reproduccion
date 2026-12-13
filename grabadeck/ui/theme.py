@@ -28,6 +28,8 @@ QPushButton[flash="true"] {{ background: #ffffff; color: #111; }}
 QPushButton#recButton {{ background: #3a1218; border: 2px solid #7a2430; color: #ffb3bd; font-size: 14pt;
                          font-weight: 800; min-height: 54px; border-radius: 27px; }}
 QPushButton#recButton[lit="true"] {{ background: {REC_RED}; border: 2px solid #ffd0d6; color: white; }}
+QPushButton#saveButton {{ font-size: 12pt; font-weight: 700; min-height: 54px; border-radius: 27px; }}
+QPushButton#saveButton[lit="true"] {{ background: #1f3d2a; border: 2px solid #3dff8a; color: #d9ffe8; }}
 QPushButton#stopButton {{ font-size: 12pt; font-weight: 700; min-height: 54px; border-radius: 27px; }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: #1c2028; border: 1px solid #343b48;
     border-radius: 5px; padding: 4px 6px; }}
