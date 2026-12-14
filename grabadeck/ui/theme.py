@@ -22,7 +22,7 @@ QPushButton[role="transport"] {{ font-weight: 700; min-height: 34px; }}
 QPushButton[lit="true"] {{ background: #1f3d2a; border: 2px solid #3dff8a; color: #d9ffe8; }}
 QPushButton[lit="true"][deck="0"] {{ background: #12364a; border: 2px solid {ACCENT_A}; color: #e6f7ff; }}
 QPushButton[lit="true"][deck="1"] {{ background: #4a2a12; border: 2px solid {ACCENT_B}; color: #fff0e6; }}
-QPushButton[pad="true"] {{ min-width: 46px; min-height: 38px; font-weight: 700; color: #7d8696; }}
+QPushButton[pad="true"] {{ min-width: 40px; min-height: 30px; font-weight: 700; color: #7d8696; }}
 QPushButton[pad="true"][lit="true"] {{ color: #ffffff; }}
 QPushButton[flash="true"] {{ background: #ffffff; color: #111; }}
 QPushButton#recButton {{ background: #3a1218; border: 2px solid #7a2430; color: #ffb3bd; font-size: 14pt;
@@ -106,3 +106,17 @@ def dark_palette():
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
         pal.setColor(QPalette.Disabled, role, QColor("#6b7385"))
     return pal
+
+
+def shrinkable(*labels) -> None:
+    """Textos largos (títulos de canciones, rutas, avisos) se recortan en vez de
+    obligar a la ventana a ser más ancha que la pantalla."""
+    from PySide6.QtWidgets import QSizePolicy
+    for lb in labels:
+        if lb is None:
+            continue
+        lb.setMinimumWidth(1)          # 1, no 0: con 0 Qt vuelve a usar el ancho del texto
+        sp = lb.sizePolicy()
+        sp.setHorizontalPolicy(QSizePolicy.Ignored)
+        lb.setSizePolicy(sp)
+        lb.updateGeometry()            # que los layouts recalculen sin el ancho del texto

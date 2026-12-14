@@ -33,7 +33,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.4.0.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.4.1.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -86,7 +86,7 @@ Nivel recomendado: picos entre −6 y −1 dBFS. Si la saturación ya viene de l
 **Seguir grabando** (casilla): en vez de parar, cada canción siguiente queda como un archivo
 distinto. Ideal para grabar una lista completa.
 
-**🧪 Probar con archivo…** simula la captura con un archivo (a 1x, 4x o 10x) para probar y ajustar
+**🧪 Probar con archivo…** (junto a «Canciones grabadas») simula la captura con un archivo (a 1x, 4x o 10x) para probar y ajustar
 la detección sin reproducir nada. Si en una grabación no se detecta ninguna canción, igual queda en la
 lista como «Sin canción detectada», para guardarla o descartarla.
 

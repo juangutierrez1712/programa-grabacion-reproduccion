@@ -38,7 +38,7 @@ class ScrollingWaveform(QWidget):
         self.zoom_i = 3
         self._drag_x = None
         self._drag_t0 = 0.0
-        self.setMinimumHeight(78)
+        self.setMinimumHeight(46)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setCursor(Qt.OpenHandCursor)
         self.setToolTip("Arrastra para recorrer la pista escuchándola (scrubbing)\n"

@@ -12,7 +12,26 @@ from grabadeck.ui.main_window import MainWindow
 from grabadeck.ui.theme import STYLESHEET, dark_palette
 
 
+def _install_crash_log() -> None:
+    """Si el programa se cierra de golpe, deja el motivo en %APPDATA%\\GrabaDeck\\crash.log
+    (incluidos fallos de librerías nativas de audio, que no muestran error en consola)."""
+    import faulthandler
+    import traceback
+    from grabadeck.paths import data_dir
+    log = open(data_dir() / "crash.log", "a", encoding="utf-8", buffering=1)
+    log.write("\n=== inicio de GrabaDeck ===\n")
+    faulthandler.enable(file=log, all_threads=True)
+
+    def hook(exc_type, exc, tb):
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        log.write(text)
+        sys.__excepthook__(exc_type, exc, tb)
+    sys.excepthook = hook
+    globals()["_crash_log_file"] = log   # mantener el archivo abierto
+
+
 def main() -> int:
+    _install_crash_log()
     if sys.platform == "win32":
         try:  # icono propio en la barra de tareas
             import ctypes
@@ -29,6 +48,7 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(icon)))
     win = MainWindow(Settings())
     win.show()
+    win.fit_to_screen()
     return app.exec()
 
 

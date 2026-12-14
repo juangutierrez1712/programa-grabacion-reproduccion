@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QFrame, QScrollArea, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QMessageBox, QPushButton, QSlider, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget, QAbstractItemView)
@@ -83,7 +83,6 @@ class RecordTab(QWidget):
         test = QPushButton("\U0001F9EA Probar con archivo…")
         test.setToolTip("Simula una grabación con un archivo de audio para probar la detección del final")
         test.clicked.connect(self.start_test_recording)
-        src.addWidget(test)
         self._test_btn = test
         left.addLayout(src)
         self.source_info = QLabel("")
@@ -161,13 +160,16 @@ class RecordTab(QWidget):
         self.suggest_btn = QPushButton("Ajustar al máximo")
         self.suggest_btn.setToolTip("Calcula la ganancia para que el pico más alto medido quede en −1 dBFS")
         self.suggest_btn.clicked.connect(self._suggest_gain)
-        gain_row.addWidget(self.suggest_btn)
+        tools_row = QHBoxLayout()           # tercera fila: herramientas del nivel
+        tools_row.addWidget(self.suggest_btn)
         self.monitor_btn = QPushButton("\U0001F442 Monitorear")
         self.monitor_btn.setCheckable(True)
         self.monitor_btn.setToolTip("Ver el nivel sin grabar, para ajustar la ganancia antes de empezar")
         self.monitor_btn.toggled.connect(self._toggle_monitor)
-        gain_row.addWidget(self.monitor_btn)
+        tools_row.addWidget(self.monitor_btn)
+        tools_row.addStretch(1)
         lv.addLayout(gain_row)
+        lv.addLayout(tools_row)
         left.addWidget(lvl)
         self._max_db = -120.0
         self._clipped = False
@@ -191,7 +193,11 @@ class RecordTab(QWidget):
         info.addWidget(self.lbl_detail, 2, 0, 1, 2)
         left.addLayout(info)
 
-        left.addWidget(QLabel("CANCIONES GRABADAS"))
+        songs_head = QHBoxLayout()
+        songs_head.addWidget(QLabel("CANCIONES GRABADAS"))
+        songs_head.addStretch(1)
+        songs_head.addWidget(self._test_btn)
+        left.addLayout(songs_head)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Canción", "Duración", "Motivo del corte", "Guardar / acciones"])
         self.table.verticalHeader().setVisible(False)
@@ -216,8 +222,16 @@ class RecordTab(QWidget):
         self._last_saved = ""
 
         # ---- ajustes
-        right = QVBoxLayout()
-        root.addLayout(right, 2)
+        right_box = QWidget()
+        right = QVBoxLayout(right_box)
+        right.setContentsMargins(0, 0, 6, 0)
+        right_scroll = QScrollArea()
+        right_scroll.setWidget(right_box)
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QFrame.NoFrame)
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        right_scroll.setMinimumWidth(330)
+        root.addWidget(right_scroll, 2)
         g = QGroupBox("Detección automática del final de la canción")
         f = QFormLayout(g)
         self.silence_db = self._dspin(-90, -20, 1, self.rs["silence_db"], " dBFS")
@@ -228,11 +242,14 @@ class RecordTab(QWidget):
         f.addRow("Silencio para cortar:", self.min_silence)
         f.addRow("Duración mínima de canción:", self.min_song)
         f.addRow("Silencio intencional máx.:", self.max_intent)
-        self.use_meta = QCheckBox("Usar lo que informa Windows (título y tiempo de Spotify, navegador…)")
+        self.use_meta = QCheckBox("Usar lo que informa Windows (Spotify, navegador…)")
+        self.use_meta.setToolTip("Usa el título y el tiempo restante que publica el reproductor (Spotify, YouTube en el navegador…)\npara cortar en cambios de canción y no cortar en silencios intencionales.")
         self.use_meta.setChecked(self.rs["use_metadata"])
-        self.tight = QCheckBox("Detectar transiciones casi sin silencio (experimental)")
+        self.tight = QCheckBox("Transiciones sin silencio (experimental)")
+        self.tight.setToolTip("Corta cuando el volumen cae de golpe y vuelve, aunque no haya silencio.\nPuede cortar en pausas dramáticas dentro de una canción.")
         self.tight.setChecked(self.rs["tight_transitions"])
-        self.chain = QCheckBox("Seguir grabando: cada canción en un archivo distinto")
+        self.chain = QCheckBox("Seguir grabando (un archivo por canción)")
+        self.chain.setToolTip("En vez de detenerse al terminar la canción, sigue y guarda cada canción por separado.")
         self.chain.setChecked(self.rs["chain"])
         self.trim = QCheckBox("Recortar silencio al inicio y al final")
         self.trim.setChecked(self.rs["trim_silence"])
@@ -258,7 +275,8 @@ class RecordTab(QWidget):
         self.mp3_br.setCurrentIndex(max(0, self.mp3_br.findData(self.rs["mp3_bitrate"])))
         ef.addRow("WAV:", self.wav_sub)
         ef.addRow("MP3:", self.mp3_br)
-        self.auto_save = QCheckBox("Guardar automáticamente al terminar cada canción")
+        self.auto_save = QCheckBox("Guardar sin preguntar al terminar")
+        self.auto_save.setToolTip("Guarda cada canción en la carpeta y formato de abajo sin preguntar.")
         self.auto_save.setChecked(self.rs["auto_save"])
         self.auto_fmt = QComboBox()
         self.auto_fmt.addItems(["wav", "mp3"])
@@ -458,7 +476,6 @@ class RecordTab(QWidget):
         self._reset_peaks()
         self._save_settings()
         use_meta = self.use_meta.isChecked()
-        self._request_devices(force=False)
         try:
             backend = self._test_backend if self._test_backend is not None else self._make_backend()
         except Exception as exc:

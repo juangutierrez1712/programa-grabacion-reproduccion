@@ -26,6 +26,10 @@ try:  # Solo Windows
 except Exception:  # pragma: no cover
     pyaudio = None
 
+# PortAudio (dentro de PyAudioWPatch) NO admite que dos hilos lo inicien, consulten o
+# cierren a la vez: hacerlo cierra el programa sin mensaje. Todo acceso pasa por este candado.
+_PA_LOCK = threading.RLock()
+
 TEST_SOURCE = "@test"          # fuente de prueba (simular desde archivo); ya no aparece en la lista
 DEFAULT_SOURCE = "@default"    # seguir la salida predeterminada de Windows
 PLAYER_SOURCE = "@player"      # la misma salida que usa la pestaña Reproducción
@@ -54,6 +58,12 @@ def list_loopback_devices() -> list[CaptureDevice]:
     devices: list[CaptureDevice] = []
     if pyaudio is None:
         return devices
+    with _PA_LOCK:
+        return _list_loopback_locked()
+
+
+def _list_loopback_locked() -> list[CaptureDevice]:
+    devices: list[CaptureDevice] = []
     p = pyaudio.PyAudio()
     try:
         default_name = ""
@@ -117,6 +127,10 @@ class WasapiLoopbackBackend(CaptureBackend):
         super().__init__()
         if pyaudio is None:
             raise RuntimeError("PyAudioWPatch no está instalado (solo funciona en Windows).")
+        with _PA_LOCK:
+            self._init_locked(device_name, channel_offset)
+
+    def _init_locked(self, device_name: str, channel_offset: int) -> None:
         self._pa = pyaudio.PyAudio()
         info = None
         if device_name:
@@ -171,6 +185,10 @@ class WasapiLoopbackBackend(CaptureBackend):
         return (bytes(frame_count * self._ka_channels * 4), pyaudio.paContinue)
 
     def start(self) -> None:
+        with _PA_LOCK:
+            self._start_locked()
+
+    def _start_locked(self) -> None:
         idx = self._find_render_device()
         if idx is not None:
             try:
@@ -191,6 +209,10 @@ class WasapiLoopbackBackend(CaptureBackend):
         self._stream.start_stream()
 
     def stop(self) -> None:
+        with _PA_LOCK:
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
         for s in (self._stream, self._keepalive):
             if s is not None:
                 try:

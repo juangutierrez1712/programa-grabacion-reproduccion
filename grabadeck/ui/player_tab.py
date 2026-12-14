@@ -147,7 +147,7 @@ class PlayerTab(QWidget):
             pb.clicked.connect(lambda *_, dd=d: self.toggle_deck(dd))
             lbl = QLabel("")
             lbl.setStyleSheet(f"color:{'#2fb8ff' if d == 0 else '#ff8a3d'}; font-weight:600;")
-            lbl.setMinimumWidth(200)
+            lbl.setMinimumWidth(0)
             ml.addWidget(pb)
             ml.addWidget(lbl, 1)
             self.mini_play.append(pb)
