@@ -1,11 +1,12 @@
-"""Explorador de archivos + listas de reproducción + tabla de pistas.
+"""Explorador de archivos (a todo el alto) + tabla de pistas de la carpeta.
 
+Las playlists se administran en la pestaña "Playlists".
 La perilla BROWSE del controlador navega el panel que tiene el "foco de
 navegación" (borde verde):
   * Girar: subir/bajar en el panel activo.
-  * Pulsar: entrar (carpeta o lista -> muestra sus pistas y pasa el foco a las pistas;
-    desde las pistas vuelve al panel de origen).
-  * SHIFT + pulsar: alternar entre Explorador y Listas.
+  * Pulsar: en una carpeta la abre/cierra y muestra sus pistas (el foco pasa a las
+    pistas); desde las pistas vuelve al explorador.
+  * SHIFT + pulsar: alternar entre el explorador y las pistas.
 """
 from __future__ import annotations
 
@@ -185,7 +186,9 @@ class LibraryPanel(QWidget):
         self.playlists.itemDoubleClicked.connect(lambda it: self.manage_requested.emit())
         self.playlists.tracks_dropped.connect(self._add_to_playlist)
         pl.addWidget(self.playlists)
-        left.addWidget(pl_box)
+        # Las playlists se administran en su propia pestaña; aquí el explorador ocupa todo el alto.
+        pl_box.setParent(self)
+        pl_box.hide()
         split.addWidget(left)
 
         # --- derecha: pistas
@@ -246,10 +249,11 @@ class LibraryPanel(QWidget):
         self.rm_btn.clicked.connect(self._remove_selected)
         for b in (self.up_btn, self.down_btn, self.rm_btn):
             btns.addWidget(b)
+            b.hide()   # ordenar/quitar se hace en la pestaña Playlists
         rl.addLayout(btns)
         split.addWidget(right)
         split.setSizes([330, 800])
-        left.setSizes([400, 220])
+
 
         self._saved_timer = QTimer(self, singleShot=True, interval=1500)
         self._saved_timer.timeout.connect(lambda: self.saved_label.setText("\u2714 Guardado automático"))
@@ -318,10 +322,10 @@ class LibraryPanel(QWidget):
             self.set_focus(self._last_source_focus)
 
     def browse_back(self) -> None:
-        self.set_focus(self.FOCUS_PLAYLISTS if self._last_source_focus == self.FOCUS_TREE else self.FOCUS_TREE)
-        if self.focus == self.FOCUS_PLAYLISTS and self.playlists.currentRow() < 0 and self.playlists.count():
-            self.playlists.setCurrentRow(0)
-
+        """SHIFT + BROWSE: alternar entre el explorador de carpetas y la lista de pistas."""
+        self.set_focus(self.FOCUS_TRACKS if self.focus == self.FOCUS_TREE else self.FOCUS_TREE)
+        if self.focus == self.FOCUS_TRACKS and not self._selected_rows() and self.tracks.rowCount():
+            self.tracks.selectRow(0)
     def load_from_controller(self, deck: int) -> None:
         """Botón LOAD: carga la pista seleccionada; si el foco está en una carpeta
         o lista, la abre y carga su primera pista."""
