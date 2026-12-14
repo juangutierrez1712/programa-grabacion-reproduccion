@@ -58,7 +58,7 @@ def build_track_menu(parent: QWidget, store: LibraryStore, paths: list[str], *,
     for pl in store.playlists:
         already = all(p in pl.tracks for p in paths)
         label = f"{pl.name}" + ("   ✔ ya está" if already else "")
-        act = add.addAction(label, lambda pid=pl.id, name=pl.name: status(
+        act = add.addAction(label, lambda *_, pid=pl.id, name=pl.name: status(
             f"{store.add_tracks(pid, paths)} canción(es) añadida(s) a «{name}»."))
         act.setEnabled(not already)
     if store.playlists:
@@ -74,7 +74,7 @@ def build_track_menu(parent: QWidget, store: LibraryStore, paths: list[str], *,
     if containing:
         rm = menu.addMenu("−  Quitar de otra playlist")
         for pl in containing:
-            rm.addAction(pl.name, lambda pid=pl.id, name=pl.name: (
+            rm.addAction(pl.name, lambda *_, pid=pl.id, name=pl.name: (
                 [store.remove_path(pid, p) for p in paths], status(f"Quitada(s) de «{name}».")))
 
     menu.addSeparator()

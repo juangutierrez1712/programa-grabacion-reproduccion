@@ -76,7 +76,8 @@ class Segment:
 
 
 class Recorder(QObject):
-    levels = Signal(float, float)                 # dBFS pico L / R
+    levels = Signal(float, float)                 # dBFS pico L / R (después de la ganancia)
+    clipped = Signal(int)                         # muestras saturadas (>= 0 dBFS) en el último intervalo
     status = Signal(dict)                         # estado del detector y metadatos
     segment_finished = Signal(object)             # Segment
     stopped = Signal(str)                         # motivo ("manual", "auto", "error: ...")
@@ -100,6 +101,12 @@ class Recorder(QObject):
         self._meta = media_session.MediaInfo()
         self._last_key = None
         self.recording = False
+        self.gain_db = 0.0             # ganancia de grabación (se puede mover en vivo)
+        self._gain_applied = 1.0
+        self.monitoring = False
+        self._mon_thread: Optional[threading.Thread] = None
+        self._mon_stop = threading.Event()
+        self._mon_backend: Optional[CaptureBackend] = None
         self._closed_in_session = 0
 
     # ------------------------------------------------------------------ API
@@ -108,6 +115,7 @@ class Recorder(QObject):
             return
         self.backend = backend
         self.chain, self.trim = chain, trim
+        self._gain_applied = float(10 ** (self.gain_db / 20.0))
         self.detector = SongEndDetector(backend.sample_rate, cfg)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         raw = sessions_dir() / f"sesion-{stamp}.f32"
@@ -138,6 +146,65 @@ class Recorder(QObject):
         self._stop_reason = reason
         self._stop_evt.set()
 
+    def _apply_gain(self, block: np.ndarray) -> np.ndarray:
+        """Aplica la ganancia en float 32 (sin pérdida). Si cambió, hace una rampa suave
+        dentro del bloque para que no se oiga un "clic"."""
+        target = float(10 ** (self.gain_db / 20.0))
+        start = self._gain_applied
+        self._gain_applied = target
+        if abs(target - 1.0) < 1e-9 and abs(start - 1.0) < 1e-9:
+            return block
+        if abs(target - start) < 1e-9:
+            return block * np.float32(target)
+        ramp = np.linspace(start, target, len(block), dtype=np.float32)[:, None]
+        return block * ramp
+
+    # ------------------------------------------------------------------ monitoreo (sin grabar)
+    def start_monitor(self, backend: CaptureBackend) -> None:
+        """Muestra el nivel (con la ganancia) sin grabar, para ajustarla antes de empezar."""
+        if self.recording or self.monitoring:
+            return
+        self._mon_backend = backend
+        self._mon_stop.clear()
+        backend.start()
+        self.monitoring = True
+        self._gain_applied = float(10 ** (self.gain_db / 20.0))
+        self._mon_thread = threading.Thread(target=self._monitor_run, daemon=True, name="monitor")
+        self._mon_thread.start()
+
+    def stop_monitor(self) -> None:
+        if not self.monitoring:
+            return
+        self._mon_stop.set()
+        if self._mon_thread:
+            self._mon_thread.join(timeout=2)
+        self.monitoring = False
+
+    def _monitor_run(self) -> None:
+        backend = self._mon_backend
+        peak = np.zeros(backend.channels)
+        last = 0.0
+        try:
+            while not self._mon_stop.is_set():
+                try:
+                    block = backend.queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                block = self._apply_gain(np.ascontiguousarray(block, dtype=np.float32))
+                if block.size:
+                    peak = np.maximum(peak, np.max(np.abs(block), axis=0))
+                    clip = int(np.count_nonzero(np.abs(block) >= 0.999))
+                    if clip:
+                        self.clipped.emit(clip)
+                now = time.monotonic()
+                if now - last > 0.05:
+                    last = now
+                    db = 20 * np.log10(peak + 1e-9)
+                    self.levels.emit(float(db[0]), float(db[min(1, len(db) - 1)]))
+                    peak[:] = 0
+        finally:
+            backend.stop()
+
     def metadata_available(self) -> bool:
         return media_session.available()
 
@@ -154,10 +221,15 @@ class Recorder(QObject):
                 except queue.Empty:
                     continue
                 block = np.ascontiguousarray(block, dtype=np.float32)
+                # el detector analiza la señal original: mover la ganancia no cambia cuándo corta
+                events = self.detector.process(block)
+                block = self._apply_gain(block)
                 fh.write(block.tobytes())
                 if block.size:
                     peak = np.maximum(peak, np.max(np.abs(block), axis=0))
-                events = self.detector.process(block)
+                    clip = int(np.count_nonzero(np.abs(block) >= 0.999))
+                    if clip:
+                        self.clipped.emit(clip)
                 self.total += len(block)
                 for ev in events:
                     self._handle(ev)

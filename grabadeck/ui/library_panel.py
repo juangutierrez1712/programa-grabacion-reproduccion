@@ -484,7 +484,7 @@ class LibraryPanel(QWidget):
             return
         menu = QMenu(self)
         for p in self.store.playlists:
-            menu.addAction(p.name, lambda pid=p.id: self._add_to_playlist(pid, paths))
+            menu.addAction(p.name, lambda *_, pid=p.id: self._add_to_playlist(pid, paths))
         menu.addSeparator()
         menu.addAction("+ Nueva lista…", lambda: self._new_with(paths))
         menu.exec(QCursor.pos())
@@ -508,7 +508,7 @@ class LibraryPanel(QWidget):
     def _add_selected_menu_for(self, files: list[str]) -> None:
         menu = QMenu(self)
         for p in self.store.playlists:
-            menu.addAction(p.name, lambda pid=p.id: self._add_to_playlist(pid, files))
+            menu.addAction(p.name, lambda *_, pid=p.id: self._add_to_playlist(pid, files))
         menu.addAction("+ Nueva lista…", lambda: self._new_with(files))
         menu.exec(QCursor.pos())
 

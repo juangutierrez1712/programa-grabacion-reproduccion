@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton, QSlider, QSplitter,
                                QVBoxLayout, QWidget)
 
-from ..library.scanner import track_info
+from ..library.scanner import fmt_time, track_info
 from ..library.store import LibraryStore
 from ..midi.controller import MidiController, list_input_ports
 from ..midi.mapping import Mapping
@@ -19,7 +19,7 @@ from ..settings import Settings
 from .deck_widget import DeckWidget
 from .library_panel import LibraryPanel
 from .scroll_wave import ScrollingWaveform
-from .theme import set_prop
+from .theme import set_lit, set_prop
 
 
 class _Loader(QObject):
@@ -114,6 +114,48 @@ class PlayerTab(QWidget):
         self.out_combo.currentIndexChanged.connect(self._fill_pairs)
         root.addLayout(out)
 
+        # barra de vista: mostrar/ocultar secciones + mini decks cuando están ocultos
+        view = QHBoxLayout()
+        view.addWidget(QLabel("Vista:"))
+        ps_view = settings.section("player")
+        self.waves_toggle = QPushButton()
+        self.decks_toggle = QPushButton()
+        for b, tip in ((self.waves_toggle, "Mostrar u ocultar las ondas grandes (scrubbing)"),
+                       (self.decks_toggle, "Mostrar u ocultar los decks: CUE, PLAY, HOT CUEs, volumen y tempo")):
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            view.addWidget(b)
+        browse_btn = QPushButton("\u2922 Solo explorador")
+        browse_btn.setToolTip("Oculta ondas y decks para tener todo el espacio para navegar tus archivos")
+        browse_btn.clicked.connect(lambda: (self.waves_toggle.setChecked(False), self.decks_toggle.setChecked(False)))
+        view.addWidget(browse_btn)
+        mix_btn = QPushButton("\u2921 Todo")
+        mix_btn.setToolTip("Muestra ondas y decks")
+        mix_btn.clicked.connect(lambda: (self.waves_toggle.setChecked(True), self.decks_toggle.setChecked(True)))
+        view.addWidget(mix_btn)
+        view.addSpacing(16)
+        # mini decks (visibles cuando los decks están ocultos)
+        self.mini = QWidget()
+        ml = QHBoxLayout(self.mini)
+        ml.setContentsMargins(0, 0, 0, 0)
+        self.mini_play, self.mini_info = [], []
+        for d in (0, 1):
+            pb = QPushButton("\u25B6")
+            pb.setFixedWidth(40)
+            pb.setProperty("deck", str(d))
+            pb.setToolTip(f"Reproducir / pausar deck {'AB'[d]}")
+            pb.clicked.connect(lambda *_, dd=d: self.toggle_deck(dd))
+            lbl = QLabel("")
+            lbl.setStyleSheet(f"color:{'#2fb8ff' if d == 0 else '#ff8a3d'}; font-weight:600;")
+            lbl.setMinimumWidth(200)
+            ml.addWidget(pb)
+            ml.addWidget(lbl, 1)
+            self.mini_play.append(pb)
+            self.mini_info.append(lbl)
+        view.addWidget(self.mini, 1)
+        view.addStretch(0)
+        root.addLayout(view)
+
         # decks + mezclador
         decks = QHBoxLayout()
         tr = float(ps.get("tempo_range", 0.08))
@@ -166,15 +208,24 @@ class PlayerTab(QWidget):
         zoom.addStretch(1)
         wl.addLayout(zoom)
         split.addWidget(waves_box)
+        self.waves_box = waves_box
         top = QWidget()
         top.setLayout(decks)
         split.addWidget(top)
+        self.decks_box = top
         self.library = LibraryPanel(self.store, ps.get("last_folder") or str(Path.home()))
         self.library.load_requested.connect(lambda d, p, ctx: self.load_track(d, p, ctx))
         self.library.status_message.connect(self.status_message)
         self.library.manage_requested.connect(self.manage_playlists)
         split.addWidget(self.library)
         split.setSizes([190, 290, 330])
+        self.split = split
+        self.waves_toggle.toggled.connect(lambda on: self._show_section("waves", on))
+        self.decks_toggle.toggled.connect(lambda on: self._show_section("decks", on))
+        self.waves_toggle.setChecked(bool(ps_view.get("show_waves", True)))
+        self.decks_toggle.setChecked(bool(ps_view.get("show_decks", True)))
+        self._show_section("waves", self.waves_toggle.isChecked())
+        self._show_section("decks", self.decks_toggle.isChecked())
         root.addWidget(split, 1)
 
         # refresco de UI + LEDs a ~30 Hz
@@ -528,7 +579,29 @@ class PlayerTab(QWidget):
         dlg.exec()
 
     # ------------------------------------------------------------------ refresco + LEDs
+    def _show_section(self, name: str, on: bool) -> None:
+        box, btn, label = ((self.waves_box, self.waves_toggle, "Ondas") if name == "waves"
+                           else (self.decks_box, self.decks_toggle, "Decks y HOT CUEs"))
+        box.setVisible(on)
+        btn.setText(("\u25BE " if on else "\u25B8 ") + label)
+        self.settings.section("player")["show_" + name] = on
+        self.mini.setVisible(not self.decks_toggle.isChecked())
+
+    def _update_mini(self) -> None:
+        for d, dk in enumerate(self.engine.decks):
+            if dk.loaded:
+                txt = (f"{'AB'[d]}  {dk.title[:40]}   {fmt_time(dk.position_s)} / "
+                       f"-{fmt_time(max(0.0, dk.duration_s - dk.position_s))}")
+            else:
+                txt = f"{'AB'[d]}  sin pista"
+            if self.mini_info[d].text() != txt:
+                self.mini_info[d].setText(txt)
+            self.mini_play[d].setText("\u275A\u275A" if dk.playing else "\u25B6")
+            set_lit(self.mini_play[d], dk.playing)
+
     def _tick(self) -> None:
+        if self.mini.isVisible():
+            self._update_mini()
         self._blink_count = (self._blink_count + 1) % 16
         self._blink = self._blink_count < 8          # ~2 Hz
         for i, (dk, dw) in enumerate(zip(self.engine.decks, self.deck_widgets)):

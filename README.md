@@ -33,7 +33,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.3.0.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.3.2.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -58,6 +58,21 @@ El logo está en `grabadeck/assets/` (`icon.ico`, `icon.png`, `logo.png`); se re
    Cada fila tiene también su propio *Guardar como…* y 📂 para ver el archivo guardado en el Explorador.
    (O activa *Guardar automáticamente* para que se guarde sin preguntar.)
 4. **DETENER** corta en cualquier momento (se recorta el silencio final).
+
+### Nivel y ganancia de grabación
+
+El recuadro **Nivel de grabación** funciona como el medidor de Audacity:
+* Barras L/R con escala en dBFS (−60 a 0), marca de pico retenido y línea azul del umbral de silencio.
+* **Pico** actual de cada canal y **Máximo** alcanzado (amarillo desde −3 dB, rojo en 0 dB).
+* **CLIP**: se enciende en rojo si la señal llegó a 0 dBFS (saturación). Clic para reiniciarlo.
+* **🎚 Ganancia** de −24 a +12 dB (control deslizante o número; **0 dB** = sin cambio). Se puede mover
+  durante la grabación y se aplica en float 32 bits, sin degradar la calidad. El detector de fin de
+  canción analiza la señal original, así que la ganancia no cambia cuándo corta.
+* **👂 Monitorear**: muestra el nivel sin grabar, para ajustar antes de empezar.
+* **Ajustar al máximo**: calcula la ganancia para que el pico más alto medido quede en −1 dBFS.
+
+Nivel recomendado: picos entre −6 y −1 dBFS. Si la saturación ya viene de la app que reproduce
+(su volumen está demasiado alto), bajar la ganancia aquí no la quita: baja el volumen en esa app.
 
 **Seguir grabando** (casilla): en vez de parar, cada canción siguiente queda como un archivo
 distinto. Ideal para grabar una lista completa.
@@ -95,6 +110,15 @@ panel de volumen): Spotify, Chrome/Edge, Firefox, el Reproductor de Windows, Tid
   agregar pistas arrastrando, ordenar ▲▼, quitar) y **tabla de pistas** con búsqueda.
 * **Decks A y B**: PLAY/PAUSA, CUE estilo CDJ, 8 HOT CUEs (se guardan por pista), volumen, tempo
   (±8 %, varispeed), crossfader y master. Arrastra archivos a un deck para cargarlos.
+
+### Vista: mostrar u ocultar secciones
+
+En la barra **Vista** de Reproducción:
+* **▾ Ondas** y **▾ Decks y HOT CUEs** muestran u ocultan cada sección. Lo que se oculta deja su espacio
+  al explorador de archivos y a la lista de pistas.
+* **⤢ Solo explorador** oculta las dos; **⤡ Todo** las vuelve a mostrar.
+* Con los decks ocultos aparece una franja compacta con lo que suena en A y B (título, tiempo y ▶/❚❚).
+* La vista elegida se recuerda al volver a abrir la app.
 
 ### Waveform y audio scrubbing
 

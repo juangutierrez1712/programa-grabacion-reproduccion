@@ -5,7 +5,7 @@ from typing import Optional
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 
@@ -111,3 +111,76 @@ class WaveformOverview(QWidget):
         else:
             p.setPen(QColor("#4a5160"))
             p.drawText(self.rect(), Qt.AlignCenter, "Sin pista cargada")
+
+
+class ScaledLevelMeter(QWidget):
+    """Medidor estéreo con escala en dBFS (como el de Audacity).
+
+    Barra L arriba, escala en el centro, barra R abajo. Marca de pico retenido
+    (se mantiene 1,5 s), línea del umbral de silencio y zona roja desde -3 dBFS.
+    """
+    MIN_DB = -60.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.levels = [-120.0, -120.0]
+        self.holds = [-120.0, -120.0]
+        self._hold_age = [0, 0]
+        self.threshold_db: Optional[float] = None
+        self.setMinimumHeight(62)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_levels(self, l_db: float, r_db: float) -> None:
+        for i, v in enumerate((l_db, r_db)):
+            self.levels[i] = v if v > self.levels[i] else max(v, self.levels[i] - 1.5)
+            if v >= self.holds[i]:
+                self.holds[i], self._hold_age[i] = v, 0
+            else:
+                self._hold_age[i] += 1
+                if self._hold_age[i] > 30:          # ~1,5 s a 20 actualizaciones/s
+                    self.holds[i] = max(v, self.holds[i] - 0.8)
+        self.update()
+
+    def reset(self) -> None:
+        self.levels = [-120.0, -120.0]
+        self.holds = [-120.0, -120.0]
+        self.update()
+
+    def _x(self, db: float, x0: float, w: float) -> float:
+        return x0 + max(0.0, min(1.0, (db - self.MIN_DB) / -self.MIN_DB)) * w
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        W, H = self.width(), self.height()
+        x0, w = 22.0, W - 30.0
+        bar_h = (H - 22) / 2
+        ys = [2.0, H - 2 - bar_h]
+        grad = QLinearGradient(x0, 0, x0 + w, 0)
+        grad.setColorAt(0.0, QColor("#1fd17a"))
+        grad.setColorAt(0.80, QColor("#1fd17a"))     # hasta -12 dB: verde
+        grad.setColorAt(0.90, QColor("#e5e04a"))     # -6 dB: amarillo
+        grad.setColorAt(0.95, QColor("#ff8a3d"))
+        grad.setColorAt(1.0, QColor("#ff3b4e"))      # 0 dB: rojo
+        f = QFont(self.font())
+        f.setPointSize(8)
+        p.setFont(f)
+        for i, y in enumerate(ys):
+            p.fillRect(QRectF(x0, y, w, bar_h), QColor("#1b1f27"))
+            p.fillRect(QRectF(x0, y, self._x(self.levels[i], x0, w) - x0, bar_h), grad)
+            hx = self._x(self.holds[i], x0, w)
+            p.fillRect(QRectF(hx - 1.5, y, 3, bar_h), QColor("#ff3b4e") if self.holds[i] >= -0.1 else QColor("#ffffff"))
+            p.setPen(QColor("#9aa3b5"))
+            p.drawText(QRectF(0, y, 18, bar_h), Qt.AlignCenter, "LR"[i])
+        # escala
+        mid_y = ys[0] + bar_h + 2
+        for db in range(-60, 1, 6):
+            x = self._x(db, x0, w)
+            p.setPen(QColor("#6b7385"))
+            p.drawLine(int(x), int(mid_y), int(x), int(mid_y + 3))
+            p.setPen(QColor("#c8cedb") if db > -60 else QColor("#6b7385"))
+            p.drawText(QRectF(x - 16, mid_y + 2, 32, 14), Qt.AlignCenter, str(db))
+        if self.threshold_db is not None:
+            tx = self._x(self.threshold_db, x0, w)
+            p.setPen(QPen(QColor("#8ab4ff"), 1, Qt.DashLine))
+            p.drawLine(int(tx), 0, int(tx), H)

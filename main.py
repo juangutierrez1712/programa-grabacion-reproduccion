@@ -9,7 +9,7 @@ from grabadeck import APP_NAME
 from grabadeck.paths import resource_path
 from grabadeck.settings import Settings
 from grabadeck.ui.main_window import MainWindow
-from grabadeck.ui.theme import STYLESHEET
+from grabadeck.ui.theme import STYLESHEET, dark_palette
 
 
 def main() -> int:
@@ -22,6 +22,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
+    app.setPalette(dark_palette())
     app.setStyleSheet(STYLESHEET)
     icon = resource_path("assets", "icon.ico")
     if icon.exists():

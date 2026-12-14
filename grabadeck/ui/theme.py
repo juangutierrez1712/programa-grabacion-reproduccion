@@ -51,6 +51,24 @@ QSlider::handle:vertical {{ height: 14px; margin: 0 -8px; background: #d0d5df; b
 QLabel[class="title"] {{ font-size: 13pt; font-weight: 700; }}
 QLabel[class="muted"] {{ color: #8a93a5; }}
 QLabel[class="big"] {{ font-size: 20pt; font-weight: 700; font-family: 'Consolas', monospace; }}
+QMenu {{ background: #1c2028; border: 1px solid #3a4252; padding: 4px; color: #e8eaf0; }}
+QMenu::item {{ padding: 6px 26px 6px 22px; border-radius: 4px; color: #e8eaf0; background: transparent; }}
+QMenu::item:selected {{ background: #2a4a6e; color: #ffffff; }}
+QMenu::item:disabled {{ color: #8a93a5; }}
+QMenu::separator {{ height: 1px; background: #343b48; margin: 4px 8px; }}
+QMenu::right-arrow {{ width: 10px; height: 10px; }}
+QToolTip {{ background: #262b36; color: #f0f2f7; border: 1px solid #4a5366; padding: 5px; }}
+QDialog, QMessageBox, QInputDialog {{ background: #171a20; }}
+QMessageBox QLabel, QInputDialog QLabel, QDialog QLabel {{ color: #e8eaf0; }}
+QPushButton#clipLed {{ background: #2a1418; border: 1px solid #5a2a32; color: #8a5a62; font-weight: 800;
+                      min-width: 52px; padding: 3px 8px; }}
+QPushButton#clipLed[lit="true"] {{ background: #ff3b4e; border: 2px solid #ffd0d6; color: #ffffff; }}
+QScrollBar:vertical {{ background: #15181e; width: 12px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: #3a4252; min-height: 30px; border-radius: 5px; margin: 2px; }}
+QScrollBar:horizontal {{ background: #15181e; height: 12px; margin: 0; }}
+QScrollBar::handle:horizontal {{ background: #3a4252; min-width: 30px; border-radius: 5px; margin: 2px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QStatusBar {{ background: #0e1014; color: #9aa3b5; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; }}
 """
@@ -69,3 +87,22 @@ def set_prop(widget: QWidget, name: str, value) -> None:
 
 def set_lit(widget: QWidget, on: bool) -> None:
     set_prop(widget, "lit", "true" if on else "false")
+
+
+def dark_palette():
+    """Paleta oscura para TODO lo que Qt dibuja (menús, diálogos, tooltips, listas),
+    así ningún elemento queda con fondo claro y texto claro."""
+    from PySide6.QtGui import QColor, QPalette
+    pal = QPalette()
+    c = {
+        QPalette.Window: "#171a20", QPalette.WindowText: "#e8eaf0", QPalette.Base: "#15181e",
+        QPalette.AlternateBase: "#191c23", QPalette.ToolTipBase: "#262b36", QPalette.ToolTipText: "#f0f2f7",
+        QPalette.Text: "#e8eaf0", QPalette.Button: "#232833", QPalette.ButtonText: "#e8eaf0",
+        QPalette.BrightText: "#ffffff", QPalette.Highlight: "#2a4a6e", QPalette.HighlightedText: "#ffffff",
+        QPalette.Link: "#2fb8ff", QPalette.PlaceholderText: "#7d8696",
+    }
+    for role, color in c.items():
+        pal.setColor(role, QColor(color))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, QColor("#6b7385"))
+    return pal

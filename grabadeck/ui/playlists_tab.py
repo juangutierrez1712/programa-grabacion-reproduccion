@@ -242,7 +242,7 @@ class PlaylistsTab(QWidget):
         for key, label in (("titulo", "Por título"), ("artista", "Por artista"), ("duracion", "Por duración"),
                            ("archivo", "Por nombre de archivo"), ("invertir", "Invertir el orden"),
                            ("aleatorio", "Mezclar (aleatorio)")):
-            sm.addAction(label, lambda k=key: self._sort(k))
+            sm.addAction(label, lambda *_, k=key: self._sort(k))
         sort_btn.setMenu(sm)
         bb.addWidget(sort_btn)
         bb.addWidget(self._btn("Quitar duplicados", "Deja una sola vez cada canción", self.remove_duplicates))

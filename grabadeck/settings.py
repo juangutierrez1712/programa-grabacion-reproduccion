@@ -26,6 +26,7 @@ DEFAULTS: dict[str, Any] = {
         "auto_save_dir": str(default_music_dir()),
         "last_export_dir": str(default_music_dir()),
         "last_save_format": "wav",
+        "gain_db": 0.0,               # ganancia de grabación en dB
     },
     "player": {
         "output_device": "",          # "Nombre (API)"; "" = predeterminada de Windows

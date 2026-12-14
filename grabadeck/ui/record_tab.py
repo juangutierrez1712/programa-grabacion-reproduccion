@@ -9,7 +9,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
-                               QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
+                               QLabel, QMessageBox, QPushButton, QSlider, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget, QAbstractItemView)
 
 from ..library.scanner import fmt_time
@@ -21,7 +21,7 @@ from ..recording.exporter import export_audio, safe_filename, unique_path
 from ..recording.recorder import Recorder, Segment
 from ..settings import Settings
 from .theme import set_lit
-from .widgets import LevelMeter
+from .widgets import ScaledLevelMeter
 
 REASONS = {"silencio": "Silencio al final", "silencio largo": "Silencio muy largo", "metadatos": "Cambio de pista",
            "caida": "Transición corta", "fragmento": "Fragmento corto", "manual": "Detenido a mano"}
@@ -84,8 +84,65 @@ class RecordTab(QWidget):
         btns.addWidget(self.save_btn, 2)
         left.addLayout(btns)
 
-        self.meter = LevelMeter()
-        left.addWidget(self.meter)
+        # ---- nivel y ganancia de grabación (como en Audacity)
+        lvl = QGroupBox("Nivel de grabación")
+        lv = QVBoxLayout(lvl)
+        lv.setContentsMargins(8, 4, 8, 6)
+        self.meter = ScaledLevelMeter()
+        lv.addWidget(self.meter)
+        readout = QHBoxLayout()
+        self.lbl_peak = QLabel("Pico: L —  R —")
+        self.lbl_peak.setStyleSheet("font-family: Consolas, monospace;")
+        self.lbl_peak.setToolTip("Nivel de pico actual de cada canal (dBFS)")
+        self.lbl_max = QLabel("Máximo: —")
+        self.lbl_max.setStyleSheet("font-family: Consolas, monospace;")
+        self.lbl_max.setToolTip("El pico más alto desde que empezó la grabación o el monitoreo.\n"
+                                "Lo ideal: entre -6 y -1 dBFS, sin llegar a 0.")
+        self.clip_btn = QPushButton("CLIP")
+        self.clip_btn.setObjectName("clipLed")
+        self.clip_btn.setToolTip("Se enciende en rojo si la señal llegó a 0 dBFS (saturación).\nClic para reiniciar.")
+        self.clip_btn.clicked.connect(self._reset_peaks)
+        readout.addWidget(self.lbl_peak)
+        readout.addSpacing(16)
+        readout.addWidget(self.lbl_max)
+        readout.addStretch(1)
+        readout.addWidget(self.clip_btn)
+        lv.addLayout(readout)
+        gain_row = QHBoxLayout()
+        gain_row.addWidget(QLabel("\U0001F39A Ganancia:"))
+        self.gain_slider = QSlider(Qt.Horizontal)
+        self.gain_slider.setRange(-48, 24)            # pasos de 0,5 dB: -24 … +12 dB
+        self.gain_slider.setTickPosition(QSlider.TicksBelow)
+        self.gain_slider.setTickInterval(12)
+        self.gain_slider.setToolTip("Sube o baja el volumen que se graba (−24 a +12 dB).\n"
+                                    "Se aplica en float 32 bits: no degrada la calidad.")
+        self.gain_spin = QDoubleSpinBox()
+        self.gain_spin.setRange(-24.0, 12.0)
+        self.gain_spin.setSingleStep(0.5)
+        self.gain_spin.setDecimals(1)
+        self.gain_spin.setSuffix(" dB")
+        self.gain_slider.valueChanged.connect(lambda v: self.gain_spin.setValue(v / 2))
+        self.gain_spin.valueChanged.connect(self._set_gain)
+        gain_row.addWidget(self.gain_slider, 1)
+        gain_row.addWidget(self.gain_spin)
+        zero = QPushButton("0 dB")
+        zero.setToolTip("Sin cambio de volumen")
+        zero.clicked.connect(lambda: self.gain_spin.setValue(0.0))
+        gain_row.addWidget(zero)
+        self.suggest_btn = QPushButton("Ajustar al máximo")
+        self.suggest_btn.setToolTip("Calcula la ganancia para que el pico más alto medido quede en −1 dBFS")
+        self.suggest_btn.clicked.connect(self._suggest_gain)
+        gain_row.addWidget(self.suggest_btn)
+        self.monitor_btn = QPushButton("\U0001F442 Monitorear")
+        self.monitor_btn.setCheckable(True)
+        self.monitor_btn.setToolTip("Ver el nivel sin grabar, para ajustar la ganancia antes de empezar")
+        self.monitor_btn.toggled.connect(self._toggle_monitor)
+        gain_row.addWidget(self.monitor_btn)
+        lv.addLayout(gain_row)
+        left.addWidget(lvl)
+        self._max_db = -120.0
+        self._clipped = False
+        self.recorder.clipped.connect(self._on_clip)
 
         info = QGridLayout()
         self.lbl_state = QLabel("Listo para grabar")
@@ -189,6 +246,8 @@ class RecordTab(QWidget):
         right.addWidget(note)
         right.addStretch(1)
 
+        self.gain_spin.setValue(float(self.rs.get("gain_db", 0.0)))
+        self._set_gain(self.gain_spin.value())
         self._fill_devices()
 
     # ------------------------------------------------------------------ helpers
@@ -245,6 +304,9 @@ class RecordTab(QWidget):
     def start_recording(self) -> None:
         if self.recorder.recording:
             return
+        if self.monitor_btn.isChecked():
+            self.monitor_btn.setChecked(False)      # el monitoreo libera el dispositivo
+        self._reset_peaks()
         self._save_settings()
         name = self.device.currentData()
         use_meta = self.use_meta.isChecked()
@@ -286,6 +348,69 @@ class RecordTab(QWidget):
 
     def _on_levels(self, l: float, r: float) -> None:
         self.meter.set_levels(l, r)
+        fmt = lambda v: "  —  " if v < -99 else f"{v:+5.1f}"
+        self.lbl_peak.setText(f"Pico: L {fmt(l)}  R {fmt(r)} dB")
+        top = max(l, r)
+        if top > self._max_db:
+            self._max_db = top
+            color = "#ff3b4e" if top >= -0.1 else ("#ffd23d" if top >= -3 else "#e8eaf0")
+            self.lbl_max.setText(f"Máximo: {top:+.1f} dB")
+            self.lbl_max.setStyleSheet(f"font-family: Consolas, monospace; color:{color};")
+
+    def _on_clip(self, n: int) -> None:
+        if not self._clipped:
+            self._clipped = True
+            set_lit(self.clip_btn, True)
+            self.status_message.emit("\u26A0 Saturación: la señal llegó a 0 dBFS. Baja la ganancia.")
+
+    def _reset_peaks(self) -> None:
+        self._clipped = False
+        set_lit(self.clip_btn, False)
+        self._max_db = -120.0
+        self.lbl_max.setText("Máximo: —")
+        self.lbl_max.setStyleSheet("font-family: Consolas, monospace;")
+        self.meter.reset()
+
+    def _set_gain(self, db: float) -> None:
+        self.recorder.gain_db = float(db)
+        self.rs["gain_db"] = float(db)
+        self.gain_slider.blockSignals(True)
+        self.gain_slider.setValue(int(round(db * 2)))
+        self.gain_slider.blockSignals(False)
+
+    def _suggest_gain(self) -> None:
+        if self._max_db < -90:
+            self.status_message.emit("Primero reproduce música con «Monitorear» o grabando, para medir el pico.")
+            return
+        # el máximo medido ya incluye la ganancia actual: calcular cuánto falta para -1 dBFS
+        new = max(-24.0, min(12.0, self.gain_spin.value() + (-1.0 - self._max_db)))
+        self.gain_spin.setValue(round(new * 2) / 2)
+        self._reset_peaks()
+        self.status_message.emit(f"Ganancia ajustada a {self.gain_spin.value():+.1f} dB (pico objetivo −1 dBFS).")
+
+    def _toggle_monitor(self, on: bool) -> None:
+        if on:
+            if self.recorder.recording:
+                self.monitor_btn.setChecked(False)
+                return
+            name = self.device.currentData()
+            if name == TEST_SOURCE:
+                self.status_message.emit("El monitoreo usa el audio del sistema: elige un dispositivo real.")
+                self.monitor_btn.setChecked(False)
+                return
+            try:
+                self.recorder.start_monitor(WasapiLoopbackBackend(name or ""))
+            except Exception as exc:
+                self.status_message.emit(f"No se pudo monitorear: {exc}")
+                self.monitor_btn.setChecked(False)
+                return
+            self._reset_peaks()
+            self.lbl_state.setText("Monitoreando el nivel (no se está grabando)")
+        else:
+            self.recorder.stop_monitor()
+            self.meter.reset()
+            if not self.recorder.recording:
+                self.lbl_state.setText("Listo para grabar")
 
     def _on_status(self, st: dict) -> None:
         self.lbl_time.setText(fmt_time(st["recorded_s"]))
@@ -360,10 +485,10 @@ class RecordTab(QWidget):
         lay = QHBoxLayout(cell)
         lay.setContentsMargins(2, 2, 2, 2)
         for text, tip, fn in (
-                ("\U0001F4BE Guardar como…", "Elegir carpeta, nombre y formato (WAV o MP3)", lambda s=seg: self.save_as(s)),
-                ("\U0001F4C2", "Mostrar el archivo guardado en el Explorador", lambda s=seg: self._show_in_folder(s.exported[-1] if s.exported else "")),
-                ("▶ Deck A", "Escuchar en el deck A", lambda s=seg: self._preview(s)),
-                ("✕", "Descartar esta grabación", lambda s=seg: self._remove(s))):
+                ("\U0001F4BE Guardar como…", "Elegir carpeta, nombre y formato (WAV o MP3)", lambda *_, s=seg: self.save_as(s)),
+                ("\U0001F4C2", "Mostrar el archivo guardado en el Explorador", lambda *_, s=seg: self._show_in_folder(s.exported[-1] if s.exported else "")),
+                ("▶ Deck A", "Escuchar en el deck A", lambda *_, s=seg: self._preview(s)),
+                ("✕", "Descartar esta grabación", lambda *_, s=seg: self._remove(s))):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(fn)
@@ -492,6 +617,7 @@ class RecordTab(QWidget):
         return sum(1 for s in self.segments if not s.exported and not s.fragment)
 
     def shutdown(self) -> None:
+        self.recorder.stop_monitor()
         if self.recorder.recording:
             self.recorder.stop("manual")
             if self.recorder._thread:
