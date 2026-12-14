@@ -10,7 +10,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QInputDialog, QMenu, QWidget
 
-from ..library.store import LibraryStore
+from ..library.store import MIX_ID, LibraryStore
 
 MORE = "⋮"   # ⋮
 
@@ -52,6 +52,11 @@ def build_track_menu(parent: QWidget, store: LibraryStore, paths: list[str], *,
         menu.addAction("Cargar en deck A", lambda: load(0))
         menu.addAction("Cargar en deck B", lambda: load(1))
         menu.addSeparator()
+
+    # --- Mix (lista temporal de la pestaña Playlists)
+    if current_playlist != MIX_ID:
+        menu.addAction("➕  Añadir al Mix", lambda: status(
+            f"{store.insert_tracks(MIX_ID, paths)} canción(es) añadida(s) al Mix."))
 
     # --- añadir a playlist
     add = menu.addMenu("＋  Añadir a playlist")

@@ -20,6 +20,9 @@ class Playlist:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
 
+MIX_ID = "__mix__"
+
+
 class LibraryStore:
     """Biblioteca guardada automáticamente en %APPDATA%\\GrabaDeck\\library.json.
 
@@ -37,6 +40,8 @@ class LibraryStore:
         self.cues: dict[str, dict] = {}
         self.on_saved = None          # callback opcional (la UI muestra "Guardado")
         self._listeners: list = []
+        # "Mix": lista temporal (solo en memoria, NO se guarda en el archivo de la biblioteca)
+        self.mix = Playlist("Mix", [], MIX_ID)
         self.load()
         self.auto_backup()
 
@@ -145,7 +150,7 @@ class LibraryStore:
     def apply_relocation(self, mapping: dict[str, str]) -> None:
         if not mapping:
             return
-        for pl in self.playlists:
+        for pl in self.playlists + [self.mix]:
             pl.tracks = [mapping.get(t, t) for t in pl.tracks]
         for old, new in mapping.items():
             if old in self.cues and new not in self.cues:
@@ -194,7 +199,49 @@ class LibraryStore:
 
     # ------------------------------------------------------------------ listas
     def get(self, playlist_id: str) -> Optional[Playlist]:
+        if playlist_id == MIX_ID:
+            return self.mix
         return next((p for p in self.playlists if p.id == playlist_id), None)
+
+    def insert_tracks(self, playlist_id: str, paths: list[str], index: Optional[int] = None,
+                      allow_duplicates: bool = True) -> int:
+        """Inserta en una posición (para soltar canciones en un punto concreto)."""
+        pl = self.get(playlist_id)
+        if not pl:
+            return 0
+        new = [str(Path(p)) for p in paths if allow_duplicates or str(Path(p)) not in pl.tracks]
+        i = len(pl.tracks) if index is None else max(0, min(index, len(pl.tracks)))
+        pl.tracks[i:i] = new
+        self.save()
+        return len(new)
+
+    def move_rows(self, playlist_id: str, rows: list[int], dest: int) -> int:
+        """Mueve varias filas juntas antes de ``dest`` (arrastrar para reordenar).
+        Devuelve la nueva posición de la primera fila movida."""
+        pl = self.get(playlist_id)
+        if not pl or not rows:
+            return dest
+        rows = sorted(r for r in set(rows) if 0 <= r < len(pl.tracks))
+        moving = [pl.tracks[r] for r in rows]
+        dest -= sum(1 for r in rows if r < dest)
+        for r in reversed(rows):
+            pl.tracks.pop(r)
+        dest = max(0, min(dest, len(pl.tracks)))
+        pl.tracks[dest:dest] = moving
+        self.save()
+        return dest
+
+    def clear_tracks(self, playlist_id: str) -> None:
+        pl = self.get(playlist_id)
+        if pl:
+            pl.tracks.clear()
+            self.save()
+
+    def mix_to_playlist(self, name: str) -> Playlist:
+        pl = Playlist(name.strip() or "Mix guardado", list(self.mix.tracks))
+        self.playlists.append(pl)
+        self.save()
+        return pl
 
     def create(self, name: str) -> Playlist:
         pl = Playlist(name.strip() or "Nueva lista")

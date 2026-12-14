@@ -33,7 +33,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.3.2.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.4.0.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -50,8 +50,17 @@ El logo está en `grabadeck/assets/` (`icon.ico`, `icon.png`, `logo.png`); se re
 
 ## 2. Grabación
 
-1. Elige la **fuente**: normalmente la salida predeterminada (altavoces/audífonos). Se graba
-   exactamente lo que suena por ese dispositivo.
+1. En **Grabar lo que suena por** elige la salida de audio:
+   * **⟳ Salida predeterminada de Windows**: se resuelve al pulsar GRABAR, así funciona igual con el
+     portátil solo o con el controlador conectado (recomendado).
+   * **🔗 La misma salida que Reproducción**: graba lo que suena por la salida elegida en Reproducción.
+   * Un dispositivo concreto (los del controlador llevan 🎛). En dispositivos de 4 canales elige en
+     **Canales** el par a grabar: en los Pioneer **1-2 = MASTER**, 3-4 = AUDÍFONOS.
+
+   La lista se actualiza sola cada pocos segundos: al conectar el controlador aparece y se avisa; si la
+   salida elegida se desconecta, se vuelve a la predeterminada. Debajo se ve exactamente qué se va a
+   grabar (dispositivo, Hz y canales). Si durante la grabación no llega audio por esa salida, aparece
+   un aviso en amarillo; si el dispositivo se desconecta, la grabación se detiene y conserva lo grabado.
 2. Pulsa **GRABAR** y dale *play* a la música (Spotify, YouTube, etc.). El silencio previo se recorta.
 3. Cuando la canción termina, la grabación se detiene sola y aparece en *Canciones grabadas*.
    El botón **💾 GUARDAR COMO…** se ilumina: ábrelo, elige carpeta, nombre y tipo (**WAV** o **MP3**).
@@ -77,8 +86,9 @@ Nivel recomendado: picos entre −6 y −1 dBFS. Si la saturación ya viene de l
 **Seguir grabando** (casilla): en vez de parar, cada canción siguiente queda como un archivo
 distinto. Ideal para grabar una lista completa.
 
-**Fuente de prueba**: la última opción del selector simula la captura con un archivo (a 1x, 4x o 10x)
-para probar y ajustar la detección sin reproducir nada.
+**🧪 Probar con archivo…** simula la captura con un archivo (a 1x, 4x o 10x) para probar y ajustar
+la detección sin reproducir nada. Si en una grabación no se detecta ninguna canción, igual queda en la
+lista como «Sin canción detectada», para guardarla o descartarla.
 
 ### Calidad
 
@@ -156,12 +166,26 @@ bajo), **verde/amarillo = medios**, **azul = agudos**.
   duración total.
 * Los decks muestran de qué playlist viene la canción (p. ej. «♫ Fiesta · 3/12 ⟳»).
 
+### Panel «Mix» (lista temporal)
+
+A la derecha de la pestaña Playlists está el **Mix**: una lista rápida para armar una secuencia
+espontánea con canciones de varias playlists, **sin crear una playlist nueva**. No se guarda en la
+biblioteca (se vacía al cerrar la app).
+* Añadir: **⋮ → ➕ Añadir al Mix** (en Playlists y en Reproducción) o **arrastrando** canciones desde la
+  playlist abierta, desde el Explorador de Windows o soltándolas en la posición exacta del Mix.
+* **▶ Reproducir Mix** con los mismos modos: ⟳ Continuar, 🔁 Repetir (bucle) y 🔀 Aleatorio
+  (son los mismos botones que los de las playlists, sincronizados).
+* Reordenar arrastrando dentro del Mix o con ▲▼; **Quitar**, **Mezclar**, **Vaciar**.
+* **💾 Guardar como playlist…** si la secuencia te gustó y la quieres conservar.
+* Las canciones del Mix (y de las playlists) también se pueden arrastrar a una playlist de la izquierda.
+
 ### Perilla BROWSE en las dos pestañas
 
 BROWSE y LOAD actúan sobre la pestaña que esté visible:
 * **Reproducción**: explorador / playlists / pistas (como antes).
-* **Playlists**: girar = moverse entre playlists o canciones; pulsar = entrar en la playlist / volver;
-  LOAD = cargar la canción seleccionada (o la primera de la playlist) en ese deck, dentro de la cola.
+* **Playlists**: girar = moverse en el panel activo; pulsar = entrar en la playlist / volver;
+  **SHIFT + pulsar** = pasar de panel (playlists → canciones → Mix); LOAD = cargar la canción
+  seleccionada en ese deck, dentro de la cola (también desde el Mix).
 
 ### Biblioteca: guardado automático (como Serato / rekordbox)
 

@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QMessageBox, QPushButton, QSlider, QTableWidget, QTableWidgetItem,
@@ -14,8 +14,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
 
 from ..library.scanner import fmt_time
 from ..recording import media_session
-from ..recording.capture import (TEST_SOURCE, FileSimulationBackend, WasapiLoopbackBackend,
-                                 list_loopback_devices)
+from ..recording.capture import (DEFAULT_SOURCE, PLAYER_SOURCE, TEST_SOURCE, FileSimulationBackend,
+                                 WasapiLoopbackBackend, list_loopback_devices, resolve_source)
 from ..recording.detector import DetectorConfig
 from ..recording.exporter import export_audio, safe_filename, unique_path
 from ..recording.recorder import Recorder, Segment
@@ -24,7 +24,8 @@ from .theme import set_lit
 from .widgets import ScaledLevelMeter
 
 REASONS = {"silencio": "Silencio al final", "silencio largo": "Silencio muy largo", "metadatos": "Cambio de pista",
-           "caida": "Transición corta", "fragmento": "Fragmento corto", "manual": "Detenido a mano"}
+           "caida": "Transición corta", "fragmento": "Fragmento corto", "manual": "Detenido a mano",
+           "sin_audio": "Sin canción detectada", "desconectado": "Dispositivo desconectado"}
 
 
 class _ExportSignals(QObject):
@@ -34,8 +35,15 @@ class _ExportSignals(QObject):
 class RecordTab(QWidget):
     status_message = Signal(str)
 
-    def __init__(self, settings: Settings, open_in_deck: Callable[[int, str], None], parent=None):
+    devices_listed = Signal(object)   # lista de CaptureDevice (desde el hilo que la consulta)
+
+    def __init__(self, settings: Settings, open_in_deck: Callable[[int, str], None],
+                 player_output: Callable[[], str] = lambda: "", parent=None):
         super().__init__(parent)
+        self.player_output = player_output     # nombre de la salida que usa la pestaña Reproducción
+        self._devices = []
+        self._dev_signature = None
+        self._listing = False
         self.settings = settings
         self.rs = settings.section("recording")
         self.open_in_deck = open_in_deck
@@ -55,15 +63,36 @@ class RecordTab(QWidget):
 
         # ---- fuente
         src = QHBoxLayout()
-        src.addWidget(QLabel("Fuente (audio del sistema):"))
+        src.addWidget(QLabel("Grabar lo que suena por:"))
         self.device = QComboBox()
         self.device.setMinimumWidth(320)
+        self.device.setToolTip("Se graba lo que suena por esta salida de audio.\n"
+                               "«Predeterminada» y «La misma que Reproducción» se resuelven al pulsar GRABAR,\n"
+                               "así funciona igual con el portátil solo o con el controlador conectado.")
+        self.device.currentIndexChanged.connect(self._on_source_changed)
         src.addWidget(self.device, 1)
+        src.addWidget(QLabel("Canales:"))
+        self.rec_pair = QComboBox()
+        self.rec_pair.setToolTip("En los controladores Pioneer: 1-2 = MASTER, 3-4 = AUDÍFONOS")
+        self.rec_pair.currentIndexChanged.connect(lambda *_: self._update_source_info())
+        src.addWidget(self.rec_pair)
         refresh = QPushButton("↻")
-        refresh.setToolTip("Actualizar dispositivos")
-        refresh.clicked.connect(self._fill_devices)
+        refresh.setToolTip("Buscar dispositivos de audio de nuevo")
+        refresh.clicked.connect(lambda: self._request_devices(force=True))
         src.addWidget(refresh)
+        test = QPushButton("\U0001F9EA Probar con archivo…")
+        test.setToolTip("Simula una grabación con un archivo de audio para probar la detección del final")
+        test.clicked.connect(self.start_test_recording)
+        src.addWidget(test)
+        self._test_btn = test
         left.addLayout(src)
+        self.source_info = QLabel("")
+        self.source_info.setProperty("class", "muted")
+        left.addWidget(self.source_info)
+        self.devices_listed.connect(self._on_devices_listed)
+        self._dev_timer = QTimer(self, interval=4000)
+        self._dev_timer.timeout.connect(self._request_devices)
+        self._dev_timer.start()
 
         # ---- botones grandes
         btns = QHBoxLayout()
@@ -142,6 +171,8 @@ class RecordTab(QWidget):
         left.addWidget(lvl)
         self._max_db = -120.0
         self._clipped = False
+        self._test_backend = None
+        self._rec_source = ""
         self.recorder.clipped.connect(self._on_clip)
 
         info = QGridLayout()
@@ -272,25 +303,124 @@ class RecordTab(QWidget):
             self.rs["auto_save_dir"] = d
             self.auto_dir.setText(self._short(d))
 
+    # ------------------------------------------------------------------ fuente (dispositivos)
+    def _request_devices(self, force: bool = False) -> None:
+        """Consulta los dispositivos en segundo plano (no congela la interfaz)."""
+        if self._listing or self.recorder.recording or self.recorder.monitoring:
+            return
+        self._listing = True
+        if force:
+            self._dev_signature = None
+
+        def work():
+            try:
+                devs = list_loopback_devices()
+            except Exception:
+                devs = []
+            self.devices_listed.emit(devs)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _fill_devices(self) -> None:
-        self.device.clear()
+        """Primera carga (síncrona) al abrir la app."""
         try:
             devs = list_loopback_devices()
         except Exception as exc:
             devs = []
             self.status_message.emit(f"No se pudieron listar dispositivos: {exc}")
+        self._listing = True
+        self._on_devices_listed(devs)
+
+    def _on_devices_listed(self, devs) -> None:
+        self._listing = False
+        sig = tuple((d.name, d.is_default, d.channels, d.sample_rate) for d in devs) + (self.player_output(),)
+        if sig == self._dev_signature:
+            return
+        first = self._dev_signature is None
+        old_names = {d.name for d in self._devices}
+        self._dev_signature = sig
+        self._devices = devs
+        wanted = self.device.currentData() if not first else self.rs.get("device", DEFAULT_SOURCE)
+        if wanted in ("", TEST_SOURCE, None):
+            wanted = DEFAULT_SOURCE
+        default = next((d for d in devs if d.is_default), None)
+        player_dev = resolve_source(PLAYER_SOURCE, devs, self.player_output())
+        self.device.blockSignals(True)
+        self.device.clear()
+        self.device.addItem("\u27F3  Salida predeterminada de Windows" +
+                            (f"   (ahora: {default.output_name})" if default else ""), DEFAULT_SOURCE)
+        self.device.addItem("\U0001F517  La misma salida que Reproducción" +
+                            (f"   (ahora: {player_dev.output_name})" if player_dev else "   (no disponible)"),
+                            PLAYER_SOURCE)
         for d in devs:
-            label = f"{d.name}  ·  {d.sample_rate} Hz, {d.channels} canales" + ("  (predeterminado)" if d.is_default else "")
-            self.device.addItem(label, d.name)
-        self.device.addItem(TEST_SOURCE, TEST_SOURCE)
-        saved = self.rs.get("device", "")
-        idx = self.device.findData(saved) if saved else 0
-        self.device.setCurrentIndex(max(0, idx))
+            tag = "\U0001F39B " if d.is_dj else ""
+            self.device.addItem(f"{tag}{d.output_name}  ·  {d.sample_rate} Hz · {d.channels} canales"
+                                + ("  (predeterminada)" if d.is_default else ""), d.name)
+        idx = self.device.findData(wanted)
+        lost = idx < 0
+        self.device.setCurrentIndex(idx if idx >= 0 else 0)
+        self.device.blockSignals(False)
+        self._on_source_changed()
+        if not first:
+            new = [d for d in devs if d.name not in old_names]
+            if lost:
+                self.status_message.emit("La salida elegida para grabar ya no está conectada: "
+                                         "se usará la salida predeterminada de Windows.")
+            elif new:
+                self.status_message.emit(f"Nueva salida de audio detectada: {new[0].output_name}")
+
+    def _current_device(self):
+        choice = self.device.currentData() or DEFAULT_SOURCE
+        return resolve_source(choice, self._devices, self.player_output())
+
+    def _on_source_changed(self, *_) -> None:
+        dev = self._current_device()
+        channels = dev.channels if dev else 2
+        prev = self.rec_pair.currentData()
+        if prev is None:
+            prev = int(self.rs.get("channel_offset", 0))
+        self.rec_pair.blockSignals(True)
+        self.rec_pair.clear()
+        for off in range(0, max(2, channels) - 1, 2):
+            label = f"{off + 1}-{off + 2}"
+            if dev and dev.is_dj and channels >= 4:
+                label += {0: "  (MASTER)", 2: "  (AUDÍFONOS)"}.get(off, "")
+            self.rec_pair.addItem(label, off)
+        self.rec_pair.setCurrentIndex(max(0, self.rec_pair.findData(prev)))
+        self.rec_pair.blockSignals(False)
+        self.rec_pair.setEnabled(channels > 2)
+        self._update_source_info()
+
+    def _update_source_info(self) -> None:
+        dev = self._current_device()
+        if dev is None:
+            if self.device.currentData() == PLAYER_SOURCE:
+                txt = ("\u26A0 La salida de Reproducción no tiene captura disponible. "
+                       "Elige otra salida o la predeterminada.")
+            else:
+                txt = "\u26A0 No se encontró ninguna salida de audio para grabar. Pulsa \u21BB."
+            self.source_info.setText(txt)
+            self.source_info.setStyleSheet("color:#ffd23d;")
+            return
+        off = int(self.rec_pair.currentData() or 0)
+        chans = f"canales {off + 1}-{off + 2}" if dev.channels > 2 else ("estéreo" if dev.channels == 2 else "mono")
+        tag = "\U0001F39B " if dev.is_dj else ""
+        self.source_info.setText(f"Se grabará: {tag}{dev.output_name}  ·  "
+                                 f"{dev.sample_rate} Hz  ·  {chans}  ·  float 32 bits")
+        self.source_info.setStyleSheet("")
+
+    def _make_backend(self):
+        dev = self._current_device()
+        if dev is None:
+            raise RuntimeError("No hay una salida de audio disponible para grabar.\n"
+                               "Revisa que el dispositivo esté conectado y pulsa \u21BB.")
+        return WasapiLoopbackBackend(dev.name, int(self.rec_pair.currentData() or 0))
 
     def _save_settings(self) -> None:
         rs = self.rs
         rs.update({
-            "device": self.device.currentData() or "",
+            "device": self.device.currentData() or DEFAULT_SOURCE,
+            "channel_offset": int(self.rec_pair.currentData() or 0),
             "silence_db": self.silence_db.value(), "min_silence_s": self.min_silence.value(),
             "min_song_s": self.min_song.value(), "max_intentional_silence_s": self.max_intent.value(),
             "use_metadata": self.use_meta.isChecked(), "tight_transitions": self.tight.isChecked(),
@@ -301,6 +431,25 @@ class RecordTab(QWidget):
         self.settings.save()
 
     # ------------------------------------------------------------------ grabar
+    def start_test_recording(self) -> None:
+        """Grabación simulada desde un archivo (para probar la detección del final)."""
+        if self.recorder.recording:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Archivo para simular la captura", "",
+                                              "Audio (*.wav *.flac *.mp3 *.ogg *.aiff)")
+        if not path:
+            return
+        speed, ok = QInputDialog.getItem(self, "Velocidad de simulación", "Velocidad:",
+                                         ["1x (tiempo real)", "4x", "10x"], 0, False)
+        if not ok:
+            return
+        try:
+            self._test_backend = FileSimulationBackend(path, speed=float(speed.split("x")[0]))
+        except Exception as exc:
+            QMessageBox.critical(self, "Prueba", str(exc))
+            return
+        self.start_recording()
+
     def start_recording(self) -> None:
         if self.recorder.recording:
             return
@@ -308,25 +457,16 @@ class RecordTab(QWidget):
             self.monitor_btn.setChecked(False)      # el monitoreo libera el dispositivo
         self._reset_peaks()
         self._save_settings()
-        name = self.device.currentData()
         use_meta = self.use_meta.isChecked()
+        self._request_devices(force=False)
         try:
-            if name == TEST_SOURCE:
-                path, _ = QFileDialog.getOpenFileName(self, "Archivo para simular la captura", "",
-                                                      "Audio (*.wav *.flac *.mp3 *.ogg *.aiff)")
-                if not path:
-                    return
-                speed, ok = QInputDialog.getItem(self, "Velocidad de simulación", "Velocidad:",
-                                                 ["1x (tiempo real)", "4x", "10x"], 0, False)
-                if not ok:
-                    return
-                backend = FileSimulationBackend(path, speed=float(speed.split("x")[0]))
-                use_meta = False   # los metadatos del sistema no corresponden al archivo
-            else:
-                backend = WasapiLoopbackBackend(name or "")
+            backend = self._test_backend if self._test_backend is not None else self._make_backend()
         except Exception as exc:
             QMessageBox.critical(self, "No se pudo iniciar la captura", str(exc))
             return
+        if self._test_backend is not None:
+            use_meta = False   # los metadatos del sistema no corresponden al archivo de prueba
+        self._test_backend = None
         cfg = DetectorConfig(
             silence_db=self.silence_db.value(), min_silence_s=self.min_silence.value(),
             min_song_s=self.min_song.value(), max_intentional_silence_s=self.max_intent.value(),
@@ -343,8 +483,12 @@ class RecordTab(QWidget):
         self.stop_btn.setEnabled(True)
 
         self.device.setEnabled(False)
+        self.rec_pair.setEnabled(False)
+        self._test_btn.setEnabled(False)
         self.lbl_state.setText("Esperando audio… (dale play a tu música)")
-        self.status_message.emit(f"Grabando a {backend.sample_rate} Hz, {backend.channels} canales, float 32 bits.")
+        self._rec_source = getattr(backend, "device_label", "") or "archivo de prueba"
+        self.status_message.emit(f"Grabando «{self._rec_source}» a {backend.sample_rate} Hz, "
+                                 f"{backend.channels} canales, float 32 bits.")
 
     def _on_levels(self, l: float, r: float) -> None:
         self.meter.set_levels(l, r)
@@ -393,13 +537,8 @@ class RecordTab(QWidget):
             if self.recorder.recording:
                 self.monitor_btn.setChecked(False)
                 return
-            name = self.device.currentData()
-            if name == TEST_SOURCE:
-                self.status_message.emit("El monitoreo usa el audio del sistema: elige un dispositivo real.")
-                self.monitor_btn.setChecked(False)
-                return
             try:
-                self.recorder.start_monitor(WasapiLoopbackBackend(name or ""))
+                self.recorder.start_monitor(self._make_backend())
             except Exception as exc:
                 self.status_message.emit(f"No se pudo monitorear: {exc}")
                 self.monitor_btn.setChecked(False)
@@ -432,13 +571,25 @@ class RecordTab(QWidget):
             parts.append(f"el reproductor indica que quedan {fmt_time(st['remaining_s'])}")
         if st.get("last_reason"):
             parts.append(st["last_reason"])
+        if state == "esperando" and st["recorded_s"] > 8 and st["level_db"] < -90:
+            self.lbl_detail.setText(f"\u26A0 No llega audio por «{self._rec_source}». ¿La música suena por esa "
+                                    "salida? Si no, detén y elige otra en «Grabar lo que suena por».")
+            self.lbl_detail.setStyleSheet("color:#ffd23d;")
+            return
+        self.lbl_detail.setStyleSheet("")
         self.lbl_detail.setText(" · ".join(parts))
 
     def _on_segment(self, seg: Segment) -> None:
         self.segments.append(seg)
         self._add_row(seg)
         self._update_save_button()
-        label = "Fragmento corto guardado aparte" if seg.fragment else f"Canción terminada: {seg.display_name()}"
+        if seg.reason == "sin_audio":
+            label = ("No se detectó ninguna canción (silencio o nivel muy bajo). La grabación quedó en la "
+                     "lista por si quieres guardarla o descartarla.")
+        elif seg.reason == "desconectado":
+            label = "El dispositivo se desconectó: lo grabado hasta ese momento quedó en la lista."
+        else:
+            label = "Fragmento corto guardado aparte" if seg.fragment else f"Canción terminada: {seg.display_name()}"
         self.status_message.emit(label)
         if self.auto_save.isChecked() and not seg.fragment:
             fmt = self.auto_fmt.currentText()
@@ -451,11 +602,20 @@ class RecordTab(QWidget):
         self.rec_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.device.setEnabled(True)
+        self._test_btn.setEnabled(True)
+        self._on_source_changed()
         self.meter.reset()
         if reason == "auto":
             self.lbl_state.setText("✔ Fin de canción detectado: grabación detenida")
             if not self.auto_save.isChecked():
                 self.status_message.emit("La canción terminó. Pulsa «GUARDAR COMO…» para elegir dónde y en qué formato guardarla.")
+        elif reason.startswith("error") and "dejó de responder" in reason:
+            self.lbl_state.setText("\u26A0 El dispositivo de audio se desconectó")
+            self._request_devices(force=True)
+            QMessageBox.warning(self, "Dispositivo desconectado",
+                                "La salida de audio dejó de responder (¿se desconectó el controlador?).\n"
+                                "Lo grabado hasta ese momento quedó en la lista.\n\n"
+                                "Revisa «Grabar lo que suena por» y vuelve a pulsar GRABAR.")
         elif reason.startswith("error"):
             self.lbl_state.setText("Error en la captura")
             QMessageBox.critical(self, "Error de captura", reason)

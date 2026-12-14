@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
+from PySide6.QtCore import QMimeData, QModelIndex, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QFileDialog, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QFileDialog, QHB
                                QVBoxLayout, QWidget)
 
 from ..library.scanner import fmt_time, list_folder, track_info
-from ..library.store import LibraryStore
+from ..library.store import MIX_ID, LibraryStore
 from ..player.decoder import is_audio
 from .theme import set_lit, set_prop
 from .track_menu import MORE, build_track_menu, show_in_folder
@@ -60,7 +60,10 @@ class _PlaylistList(QListWidget):
 
 
 class _TrackTable(QTableWidget):
-    files_dropped = Signal(list)
+    """Tabla de canciones: se puede arrastrar hacia otro panel (playlist, Mix), soltar
+    archivos en una posición concreta y reordenar arrastrando dentro de la misma tabla."""
+    files_dropped = Signal(list, int)        # rutas, fila donde se soltó (-1 = al final)
+    rows_moved = Signal(list, int)           # filas arrastradas, fila destino
 
     def __init__(self):
         super().__init__(0, 7)
@@ -69,14 +72,39 @@ class _TrackTable(QTableWidget):
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.setAlternatingRowColors(True)
+        self.setDragEnabled(True)
         self.setAcceptDrops(True)
-        self.setDragDropMode(QAbstractItemView.DropOnly)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDropIndicatorShown(True)
         self.setMouseTracking(True)
         h = self.horizontalHeader()
         for c in (COL_NOW, COL_NUM, COL_DUR, COL_CUES, COL_MORE):
             h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         h.setSectionResizeMode(COL_TITLE, QHeaderView.Stretch)
         h.setSectionResizeMode(COL_ARTIST, QHeaderView.Stretch)
+
+    def selected_rows(self) -> list[int]:
+        return sorted({i.row() for i in self.selectedIndexes()})
+
+    def mimeTypes(self):
+        return ["text/uri-list"]
+
+    def mimeData(self, items):
+        md = QMimeData()
+        paths = [self.item(r, COL_TITLE).data(Qt.UserRole) for r in self.selected_rows() if self.item(r, COL_TITLE)]
+        md.setUrls([QUrl.fromLocalFile(p) for p in paths])
+        return md
+
+    def supportedDropActions(self):
+        return Qt.CopyAction | Qt.MoveAction
+
+    def _drop_row(self, ev) -> int:
+        pos = ev.position().toPoint()
+        row = self.rowAt(pos.y())
+        if row < 0:
+            return -1
+        rect = self.visualRect(self.model().index(row, 0))
+        return row + 1 if pos.y() > rect.center().y() else row
 
     def dragEnterEvent(self, ev):
         if ev.mimeData().hasUrls():
@@ -87,10 +115,15 @@ class _TrackTable(QTableWidget):
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
-        paths = _paths_from(ev.mimeData())
-        if paths:
-            self.files_dropped.emit(paths)
-        ev.acceptProposedAction()
+        row = self._drop_row(ev)
+        if ev.source() is self:
+            self.rows_moved.emit(self.selected_rows(), row if row >= 0 else self.rowCount())
+        else:
+            paths = _paths_from(ev.mimeData())
+            if paths:
+                self.files_dropped.emit(paths, row)
+        ev.setDropAction(Qt.CopyAction)
+        ev.accept()
 
 
 def _paths_from(md) -> list[str]:
@@ -107,7 +140,7 @@ def _paths_from(md) -> list[str]:
 class PlaylistsTab(QWidget):
     status_message = Signal(str)
 
-    FOCUS_LISTS, FOCUS_TRACKS = 0, 1
+    FOCUS_LISTS, FOCUS_TRACKS, FOCUS_MIX = 0, 1, 2
 
     def __init__(self, store: LibraryStore, player, parent=None):
         super().__init__(parent)
@@ -202,6 +235,7 @@ class PlaylistsTab(QWidget):
         tb.addSpacing(14)
         ap = self.player.autoplay
         self.mode_btns = {}
+        self._all_mode_btns: list[tuple[str, QPushButton]] = []
         for key, text, tip in (
                 ("continue", "⟳  Continuar", "Al terminar una canción, sigue la siguiente de la playlist"),
                 ("repeat", "\U0001F501  Repetir lista", "Al terminar la playlist, vuelve a empezar (bucle)"),
@@ -214,6 +248,7 @@ class PlaylistsTab(QWidget):
             b.toggled.connect(lambda on, k=key: self._set_mode(k, on))
             tb.addWidget(b)
             self.mode_btns[key] = b
+            self._all_mode_btns.append((key, b))
         tb.addStretch(1)
         rl.addLayout(tb)
 
@@ -225,7 +260,8 @@ class PlaylistsTab(QWidget):
         self.table = _TrackTable()
         self.table.cellClicked.connect(self._cell_clicked)
         self.table.cellDoubleClicked.connect(lambda r, c: self.play_row(r) if c != COL_MORE else None)
-        self.table.files_dropped.connect(lambda paths: self._add_to(self.current_id, paths))
+        self.table.files_dropped.connect(lambda paths, row: self._add_to(self.current_id, paths, row))
+        self.table.rows_moved.connect(lambda rows, dest: self._move_rows(self.current_id, self.table, rows, dest))
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(lambda pos: self._open_track_menu(
             self.table.rowAt(pos.y()), self.table.viewport().mapToGlobal(pos)))
@@ -251,7 +287,8 @@ class PlaylistsTab(QWidget):
         bb.addWidget(self._btn("Cargar en B", "Cargar la canción seleccionada en el deck B", lambda: self.load_selected(1)))
         rl.addLayout(bb)
         split.addWidget(right)
-        split.setSizes([300, 1000])
+        split.addWidget(self._build_mix_panel())
+        split.setSizes([250, 820, 520])
 
         self._saved_timer = QTimer(self, singleShot=True, interval=1500)
         self._saved_timer.timeout.connect(lambda: (self.saved_label.setText("✔ Guardado automático"),
@@ -284,7 +321,7 @@ class PlaylistsTab(QWidget):
     def _set_mode(self, key: str, on: bool) -> None:
         ap = self.player.autoplay
         ap.set_mode(key, on)
-        for k, b in self.mode_btns.items():   # repetir / siguiente playlist se excluyen
+        for k, b in self._all_mode_btns:   # mismos modos en playlists y Mix; repetir/siguiente se excluyen
             b.blockSignals(True)
             b.setChecked(ap.mode(k))
             b.blockSignals(False)
@@ -300,6 +337,7 @@ class PlaylistsTab(QWidget):
         if kind == "playlists":
             self.reload_lists()
             self._fill_tracks(keep_selection=True)
+            self._fill_mix(keep_selection=True)
         elif kind == "cues":
             self._refresh_cues()
 
@@ -408,13 +446,10 @@ class PlaylistsTab(QWidget):
         pl = self.store.get(self.current_id) if self.current_id else None
         return pl.tracks if pl else []
 
-    def _fill_tracks(self, keep_selection: bool = False) -> None:
-        rows = self._selected_rows() if keep_selection else []
-        tracks = self._tracks()
-        pl = self.store.get(self.current_id) if self.current_id else None
-        self.pl_title.setText(pl.name if pl else "Elige o crea una playlist")
-        self.table.setRowCount(0)
-        self.table.setRowCount(len(tracks))
+    def _populate(self, table: QTableWidget, tracks: list[str]) -> float:
+        """Llena una tabla de canciones; devuelve la duración total."""
+        table.setRowCount(0)
+        table.setRowCount(len(tracks))
         total = 0.0
         red = QBrush(QColor("#ff6b6b"))
         for r, p in enumerate(tracks):
@@ -424,9 +459,9 @@ class PlaylistsTab(QWidget):
                      QTableWidgetItem(info.artist), QTableWidgetItem(fmt_time(info.duration_s) if info.duration_s else ""),
                      QTableWidgetItem(""), QTableWidgetItem(MORE)]
             items[COL_TITLE].setData(Qt.UserRole, p)
-            items[COL_TITLE].setToolTip(p)
+            items[COL_TITLE].setToolTip(f"{info.artist} — {info.title}\n{p}" if info.artist else p)
             items[COL_MORE].setTextAlignment(Qt.AlignCenter)
-            items[COL_MORE].setToolTip("Más opciones: añadir a otra playlist, quitar, cargar…")
+            items[COL_MORE].setToolTip("Más opciones: añadir al Mix o a una playlist, quitar, cargar\u2026")
             f = items[COL_MORE].font()
             f.setPointSize(14)
             f.setBold(True)
@@ -436,7 +471,15 @@ class PlaylistsTab(QWidget):
                     it.setForeground(red)
                 items[COL_TITLE].setToolTip(f"Archivo no encontrado:\n{p}")
             for c, it in enumerate(items):
-                self.table.setItem(r, c, it)
+                table.setItem(r, c, it)
+        return total
+
+    def _fill_tracks(self, keep_selection: bool = False) -> None:
+        rows = self._selected_rows() if keep_selection else []
+        tracks = self._tracks()
+        pl = self.store.get(self.current_id) if self.current_id else None
+        self.pl_title.setText(pl.name if pl else "Elige o crea una playlist")
+        total = self._populate(self.table, tracks)
         self._refresh_cues()
         self.pl_info.setText(f"   {len(tracks)} canciones · {fmt_time(total)}" if pl else "")
         self._apply_filter(self.search.text())
@@ -446,11 +489,14 @@ class PlaylistsTab(QWidget):
                 self.table.selectRow(r)
 
     def _refresh_cues(self) -> None:
-        for r in range(self.table.rowCount()):
-            it = self.table.item(r, COL_TITLE)
-            if it:
-                n = self.store.hotcue_count(it.data(Qt.UserRole))
-                self.table.item(r, COL_CUES).setText("◆ " * n if n else "")
+        for table in (self.table, getattr(self, "mix_table", None)):
+            if table is None:
+                continue
+            for r in range(table.rowCount()):
+                it = table.item(r, COL_TITLE)
+                if it:
+                    n = self.store.hotcue_count(it.data(Qt.UserRole))
+                    table.item(r, COL_CUES).setText("\u25C6 " * n if n else "")
 
     def _apply_filter(self, text: str) -> None:
         t = text.lower().strip()
@@ -460,7 +506,7 @@ class PlaylistsTab(QWidget):
 
     def _refresh_now_playing(self) -> None:
         lines = []
-        playing_rows = {}
+        playing_rows, mix_rows = {}, {}
         for d in (0, 1):
             c = self.player.autoplay.current(d)
             dk = self.player.engine.decks[d]
@@ -528,11 +574,12 @@ class PlaylistsTab(QWidget):
         if self.current_id and rows:
             self.player.load_track(deck, self._tracks()[rows[0]], (self.current_id, rows[0]))
 
-    def _add_to(self, pid: Optional[str], paths: list[str]) -> None:
+    def _add_to(self, pid: Optional[str], paths: list[str], row: int = -1) -> None:
         if not pid:
             QMessageBox.information(self, "Playlists", "Primero crea o elige una playlist.")
             return
-        n = self.store.add_tracks(pid, paths)
+        n = self.store.insert_tracks(pid, paths, None if row < 0 else row,
+                                     allow_duplicates=(pid == MIX_ID))
         pl = self.store.get(pid)
         self.status_message.emit(f"{n} canción(es) añadida(s) a «{pl.name}»"
                                  + (f" ({len(paths) - n} ya estaban)." if n < len(paths) else "."))
@@ -583,23 +630,31 @@ class PlaylistsTab(QWidget):
         self.focus = which
         set_prop(self.lists, "browseFocus", "true" if which == self.FOCUS_LISTS else "false")
         set_prop(self.table, "browseFocus", "true" if which == self.FOCUS_TRACKS else "false")
+        if hasattr(self, "mix_table"):
+            set_prop(self.mix_table, "browseFocus", "true" if which == self.FOCUS_MIX else "false")
+
+    def _move_in_table(self, table: QTableWidget, delta: int) -> None:
+        visible = [r for r in range(table.rowCount()) if not table.isRowHidden(r)]
+        if not visible:
+            return
+        rows = sorted({i.row() for i in table.selectedIndexes()})
+        cur = visible.index(rows[0]) if rows and rows[0] in visible else (-1 if delta > 0 else len(visible))
+        r = visible[max(0, min(len(visible) - 1, cur + int(delta)))]
+        table.selectRow(r)
+        table.scrollToItem(table.item(r, COL_TITLE))
 
     def browse_turn(self, delta: int) -> None:
         if self.focus == self.FOCUS_LISTS:
             n = self.lists.count()
             if n:
                 self.lists.setCurrentRow(max(0, min(n - 1, self.lists.currentRow() + int(delta))))
-            return
-        visible = [r for r in range(self.table.rowCount()) if not self.table.isRowHidden(r)]
-        if not visible:
-            return
-        rows = self._selected_rows()
-        cur = visible.index(rows[0]) if rows and rows[0] in visible else (-1 if delta > 0 else len(visible))
-        r = visible[max(0, min(len(visible) - 1, cur + int(delta)))]
-        self.table.selectRow(r)
-        self.table.scrollToItem(self.table.item(r, COL_TITLE))
+        elif self.focus == self.FOCUS_TRACKS:
+            self._move_in_table(self.table, delta)
+        else:
+            self._move_in_table(self.mix_table, delta)
 
     def browse_press(self) -> None:
+        """Pulsar: playlists → sus canciones; canciones o Mix → volver a las playlists."""
         if self.focus == self.FOCUS_LISTS:
             if self.table.rowCount():
                 self.set_focus(self.FOCUS_TRACKS)
@@ -609,9 +664,22 @@ class PlaylistsTab(QWidget):
             self.set_focus(self.FOCUS_LISTS)
 
     def browse_back(self) -> None:
-        self.set_focus(self.FOCUS_LISTS if self.focus == self.FOCUS_TRACKS else self.FOCUS_TRACKS)
+        """SHIFT + pulsar: recorre los tres paneles (playlists → canciones → Mix)."""
+        nxt = {self.FOCUS_LISTS: self.FOCUS_TRACKS, self.FOCUS_TRACKS: self.FOCUS_MIX,
+               self.FOCUS_MIX: self.FOCUS_LISTS}[self.focus]
+        self.set_focus(nxt)
+        if nxt == self.FOCUS_MIX and self.mix_table.rowCount() and not self.mix_table.selectedIndexes():
+            self.mix_table.selectRow(0)
 
     def load_from_controller(self, deck: int) -> None:
+        if self.focus == self.FOCUS_MIX:
+            rows = self.mix_table.selected_rows()
+            if not self.store.mix.tracks:
+                self.status_message.emit("El Mix está vacío.")
+                return
+            row = rows[0] if rows else 0
+            self.player.load_track(deck, self.store.mix.tracks[row], (MIX_ID, row))
+            return
         if not self.current_id or not self._tracks():
             self.status_message.emit("Elige una playlist con canciones.")
             return
@@ -621,3 +689,159 @@ class PlaylistsTab(QWidget):
             self.set_focus(self.FOCUS_TRACKS)
             self.table.selectRow(0)
         self.player.load_track(deck, self._tracks()[row], (self.current_id, row))
+
+    # ------------------------------------------------------------------ MIX (lista temporal)
+    def _build_mix_panel(self) -> QWidget:
+        box = QWidget()
+        box.setObjectName("mixPanel")
+        box.setStyleSheet("#mixPanel { background:#14171d; border-left:1px solid #2a2f3a; }")
+        ml = QVBoxLayout(box)
+        ml.setContentsMargins(10, 0, 0, 0)
+        head = QHBoxLayout()
+        t = QLabel("MIX")
+        t.setStyleSheet("font-size:18pt; font-weight:800; color:#c06bff;")
+        head.addWidget(t)
+        self.mix_info = QLabel("")
+        self.mix_info.setProperty("class", "muted")
+        head.addWidget(self.mix_info, 1)
+        ml.addLayout(head)
+        sub = QLabel("Lista temporal: no se guarda. Arrastra canciones aquí o usa \u22EE \u2192 «Añadir al Mix».")
+        sub.setWordWrap(True)
+        sub.setProperty("class", "muted")
+        ml.addWidget(sub)
+
+        tb = QHBoxLayout()
+        play = QPushButton("\u25B6  Reproducir Mix")
+        play.setObjectName("bigPlay")
+        play.setToolTip("Reproduce el Mix en el deck elegido (desde la canción seleccionada o la primera)")
+        play.clicked.connect(self.play_mix_selected)
+        tb.addWidget(play)
+        ap = self.player.autoplay
+        for key, text, tip in (("continue", "\u27F3", "Continuar: al terminar una canción sigue la siguiente"),
+                               ("repeat", "\U0001F501", "Repetir: el Mix suena en bucle"),
+                               ("shuffle", "\U0001F500", "Aleatorio")):
+            b = QPushButton(text)
+            b.setCheckable(True)
+            b.setToolTip(tip + " (los mismos modos que las playlists)")
+            b.setFixedWidth(44)
+            b.setChecked(ap.mode(key))
+            b.toggled.connect(lambda on, k=key: self._set_mode(k, on))
+            tb.addWidget(b)
+            self._all_mode_btns.append((key, b))
+        tb.addStretch(1)
+        ml.addLayout(tb)
+
+        self.mix_table = _TrackTable()
+        self.mix_table.setColumnHidden(COL_ARTIST, True)
+        self.mix_table.setColumnHidden(COL_CUES, True)
+        self.mix_table.cellClicked.connect(self._mix_cell_clicked)
+        self.mix_table.cellDoubleClicked.connect(lambda r, c: self.play_mix_row(r) if c != COL_MORE else None)
+        self.mix_table.files_dropped.connect(lambda paths, row: self._add_to(MIX_ID, paths, row))
+        self.mix_table.rows_moved.connect(lambda rows, dest: self._move_rows(MIX_ID, self.mix_table, rows, dest))
+        self.mix_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.mix_table.customContextMenuRequested.connect(lambda pos: self._open_mix_menu(
+            self.mix_table.rowAt(pos.y()), self.mix_table.viewport().mapToGlobal(pos)))
+        ml.addWidget(self.mix_table, 1)
+        self.mix_empty = QLabel("\u2795  Suelta canciones aquí")
+        self.mix_empty.setAlignment(Qt.AlignCenter)
+        self.mix_empty.setStyleSheet("color:#5b6372; font-size:12pt; padding:10px; "
+                                     "border:2px dashed #343b48; border-radius:10px;")
+        ml.addWidget(self.mix_empty)
+
+        bb = QHBoxLayout()
+        bb.addWidget(self._btn("\u25B2", "Subir", lambda: self._mix_step(-1), 34))
+        bb.addWidget(self._btn("\u25BC", "Bajar", lambda: self._mix_step(1), 34))
+        bb.addWidget(self._btn("Quitar", "Quitar las canciones seleccionadas del Mix", self._mix_remove))
+        bb.addWidget(self._btn("Mezclar", "Ordenar el Mix al azar", lambda: self.store.sort(MIX_ID, "aleatorio")))
+        bb.addWidget(self._btn("Vaciar", "Quitar todo del Mix", self._mix_clear))
+        bb.addStretch(1)
+        bb.addWidget(self._btn("\U0001F4BE Guardar como playlist\u2026",
+                               "Si te gustó la secuencia, guárdala como una playlist permanente",
+                               self._mix_save))
+        ml.addLayout(bb)
+        self._fill_mix()
+        return box
+
+    def _fill_mix(self, keep_selection: bool = False) -> None:
+        rows = self.mix_table.selected_rows() if keep_selection else []
+        tracks = self.store.mix.tracks
+        total = self._populate(self.mix_table, tracks)
+        self.mix_info.setText(f"   {len(tracks)} canciones · {fmt_time(total)}" if tracks else "   vacío")
+        self.mix_empty.setVisible(not tracks)
+        self._refresh_now_playing()
+        for r in rows:
+            if r < self.mix_table.rowCount():
+                self.mix_table.selectRow(r)
+
+    def play_mix_row(self, row: int) -> None:
+        if 0 <= row < len(self.store.mix.tracks):
+            self.player.play_playlist(self.deck, MIX_ID, row)
+
+    def play_mix_selected(self) -> None:
+        if not self.store.mix.tracks:
+            self.status_message.emit("El Mix está vacío: arrastra canciones o usa \u22EE \u2192 «Añadir al Mix».")
+            return
+        rows = self.mix_table.selected_rows()
+        self.play_mix_row(rows[0] if rows else 0)
+
+    def _mix_cell_clicked(self, row: int, col: int) -> None:
+        self.set_focus(self.FOCUS_MIX)
+        if col == COL_MORE:
+            rect = self.mix_table.visualItemRect(self.mix_table.item(row, col))
+            self._open_mix_menu(row, self.mix_table.viewport().mapToGlobal(rect.bottomLeft()))
+
+    def _open_mix_menu(self, row: int, global_pos) -> None:
+        if row < 0:
+            return
+        if row not in self.mix_table.selected_rows():
+            self.mix_table.selectRow(row)
+        rows = self.mix_table.selected_rows()
+        paths = [self.store.mix.tracks[r] for r in rows if r < len(self.store.mix.tracks)]
+        if not paths:
+            return
+        menu = build_track_menu(
+            self, self.store, paths, status=self.status_message.emit,
+            load=lambda d: self.player.load_track(d, paths[0], (MIX_ID, rows[0])),
+            current_playlist=MIX_ID,
+            remove_from_current=lambda: self.store.remove_indices(MIX_ID, rows),
+            play_from_here=lambda: self.play_mix_row(rows[0]))
+        menu.exec(global_pos)
+
+    def _move_rows(self, pid: Optional[str], table: QTableWidget, rows: list[int], dest: int) -> None:
+        if not pid or not rows:
+            return
+        new = self.store.move_rows(pid, rows, dest)
+        table.clearSelection()
+        for r in range(new, new + len(rows)):
+            if r < table.rowCount():
+                table.selectRow(r)
+
+    def _mix_step(self, step: int) -> None:
+        rows = self.mix_table.selected_rows()
+        if len(rows) != 1:
+            return
+        r = rows[0]
+        new = max(0, min(len(self.store.mix.tracks) - 1, r + step))
+        self.store.move(MIX_ID, r, new)
+        self.mix_table.clearSelection()
+        self.mix_table.selectRow(new)
+
+    def _mix_remove(self) -> None:
+        rows = self.mix_table.selected_rows()
+        if rows:
+            self.store.remove_indices(MIX_ID, rows)
+
+    def _mix_clear(self) -> None:
+        if self.store.mix.tracks and QMessageBox.question(
+                self, "Vaciar Mix", "¿Quitar todas las canciones del Mix?") == QMessageBox.Yes:
+            self.store.clear_tracks(MIX_ID)
+
+    def _mix_save(self) -> None:
+        if not self.store.mix.tracks:
+            self.status_message.emit("El Mix está vacío.")
+            return
+        name, ok = QInputDialog.getText(self, "Guardar Mix", "Nombre de la nueva playlist:")
+        if ok and name.strip():
+            pl = self.store.mix_to_playlist(name)
+            self.select_playlist(pl.id)
+            self.status_message.emit(f"Mix guardado como la playlist «{pl.name}».")

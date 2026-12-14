@@ -26,7 +26,10 @@ try:  # Solo Windows
 except Exception:  # pragma: no cover
     pyaudio = None
 
-TEST_SOURCE = "▶ Fuente de prueba: simular desde un archivo de audio…"
+TEST_SOURCE = "@test"          # fuente de prueba (simular desde archivo); ya no aparece en la lista
+DEFAULT_SOURCE = "@default"    # seguir la salida predeterminada de Windows
+PLAYER_SOURCE = "@player"      # la misma salida que usa la pestaña Reproducción
+_DJ_HINTS = ("ddj", "pioneer", "rekordbox", "serato", "flx", "xdj")
 
 
 @dataclass
@@ -36,6 +39,15 @@ class CaptureDevice:
     channels: int
     sample_rate: int
     is_default: bool = False
+
+    @property
+    def is_dj(self) -> bool:
+        return any(h in self.name.lower() for h in _DJ_HINTS)
+
+    @property
+    def output_name(self) -> str:
+        """Nombre del dispositivo de salida al que corresponde este loopback."""
+        return self.name.replace(" [Loopback]", "")
 
 
 def list_loopback_devices() -> list[CaptureDevice]:
@@ -57,8 +69,25 @@ def list_loopback_devices() -> list[CaptureDevice]:
             ))
     finally:
         p.terminate()
-    devices.sort(key=lambda d: not d.is_default)
+    devices.sort(key=lambda d: (not d.is_dj, not d.is_default, d.name.lower()))
     return devices
+
+
+def resolve_source(choice: str, devices: list[CaptureDevice], player_output: str = "") -> Optional[CaptureDevice]:
+    """Convierte la opción elegida (dispositivo concreto, predeterminada o la de Reproducción)
+    en un dispositivo loopback real, según lo que está conectado AHORA."""
+    if not devices:
+        return None
+    default = next((d for d in devices if d.is_default), devices[0])
+    if choice == PLAYER_SOURCE:
+        if not player_output:
+            return default
+        low = player_output.lower()
+        return next((d for d in devices if d.output_name.lower() == low), None) or \
+            next((d for d in devices if low in d.output_name.lower() or d.output_name.lower() in low), None)
+    if choice in ("", DEFAULT_SOURCE):
+        return default
+    return next((d for d in devices if d.name == choice), None)
 
 
 class CaptureBackend:
@@ -66,6 +95,12 @@ class CaptureBackend:
 
     sample_rate: int = 48000
     channels: int = 2
+    device_label: str = ""
+
+    @property
+    def has_keepalive(self) -> bool:
+        """True si el flujo nunca se detiene en silencio (así una pausa larga = dispositivo perdido)."""
+        return False
 
     def __init__(self):
         self.queue: "queue.Queue[np.ndarray]" = queue.Queue()
@@ -78,7 +113,7 @@ class CaptureBackend:
 class WasapiLoopbackBackend(CaptureBackend):
     BLOCK = 1024
 
-    def __init__(self, device_name: str = ""):
+    def __init__(self, device_name: str = "", channel_offset: int = 0):
         super().__init__()
         if pyaudio is None:
             raise RuntimeError("PyAudioWPatch no está instalado (solo funciona en Windows).")
@@ -92,8 +127,12 @@ class WasapiLoopbackBackend(CaptureBackend):
         if info is None:
             info = self._pa.get_default_wasapi_loopback()
         self.device = info
+        self.device_label = info["name"]
         self.sample_rate = int(info["defaultSampleRate"])
-        self.channels = max(1, int(info["maxInputChannels"]))
+        self.in_channels = max(1, int(info["maxInputChannels"]))
+        # En dispositivos de 4+ canales (p. ej. DDJ: 1-2 MASTER, 3-4 AUDÍFONOS) se graba solo un par.
+        self.offset = int(channel_offset) if self.in_channels > 2 and channel_offset + 2 <= self.in_channels else 0
+        self.channels = 2 if self.in_channels >= 2 else 1
         self._stream = None
         self._keepalive = None
         self._last_t: Optional[float] = None
@@ -110,7 +149,8 @@ class WasapiLoopbackBackend(CaptureBackend):
 
     def _callback(self, in_data, frame_count, time_info, status):
         now = time.monotonic()
-        block = np.frombuffer(in_data, dtype=np.float32).reshape(-1, self.channels).copy()
+        block = np.frombuffer(in_data, dtype=np.float32).reshape(-1, self.in_channels)
+        block = block[:, self.offset:self.offset + self.channels].copy()
         with self._lock:
             # Solo sin keep-alive: un retraso normal del sistema (jitter) nunca debe
             # convertirse en ceros dentro de la música, por eso el umbral es alto.
@@ -122,6 +162,10 @@ class WasapiLoopbackBackend(CaptureBackend):
             self._last_t = now
         self.queue.put(block)
         return (None, pyaudio.paContinue)
+
+    @property
+    def has_keepalive(self) -> bool:
+        return self._keepalive is not None
 
     def _keepalive_cb(self, in_data, frame_count, time_info, status):
         return (bytes(frame_count * self._ka_channels * 4), pyaudio.paContinue)
@@ -141,7 +185,7 @@ class WasapiLoopbackBackend(CaptureBackend):
                 self._keepalive = None
         self._last_t = None
         self._stream = self._pa.open(
-            format=pyaudio.paFloat32, channels=self.channels, rate=self.sample_rate,
+            format=pyaudio.paFloat32, channels=self.in_channels, rate=self.sample_rate,
             input=True, input_device_index=int(self.device["index"]),
             frames_per_buffer=self.BLOCK, stream_callback=self._callback)
         self._stream.start_stream()

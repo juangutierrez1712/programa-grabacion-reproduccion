@@ -214,12 +214,20 @@ class Recorder(QObject):
         last_ui = 0.0
         peak = np.zeros(self.backend.channels)
         try:
+            last_block = time.monotonic()
             while not self._stop_evt.is_set():
                 self._drain_meta()
                 try:
                     block = self.backend.queue.get(timeout=0.1)
                 except queue.Empty:
+                    # con keep-alive el audio nunca deja de llegar: si deja de llegar, el
+                    # dispositivo se desconectó (p. ej. se desenchufó el controlador)
+                    if self.backend.has_keepalive and time.monotonic() - last_block > 3.0:
+                        self._stop_reason = ("error: el dispositivo de audio dejó de responder "
+                                             "(¿se desconectó?). Lo grabado hasta ahora se conservó.")
+                        break
                     continue
+                last_block = time.monotonic()
                 block = np.ascontiguousarray(block, dtype=np.float32)
                 # el detector analiza la señal original: mover la ganancia no cambia cuándo corta
                 events = self.detector.process(block)
@@ -261,7 +269,15 @@ class Recorder(QObject):
                 self._monitor = None
             if self.current is not None:
                 end = self.detector.manual_end_sample(self.total, self.trim)
-                self._close_current(end, "manual" if self._stop_reason == "manual" else self._stop_reason)
+                reason = "manual" if self._stop_reason == "manual" else (
+                    "desconectado" if self._stop_reason.startswith("error") else self._stop_reason)
+                self._close_current(end, reason)
+            elif self._closed_in_session == 0 and self.total > self.session.sample_rate:
+                # No se detectó ninguna canción (silencio o nivel por debajo del umbral): igual se
+                # registra el intento completo para que el usuario decida si guardarlo o descartarlo.
+                seg = Segment(self.session, 0, title=self._meta.title, artist=self._meta.artist)
+                self.current = seg
+                self._close_current(self.total, "sin_audio")
             self.recording = False
             self.stopped.emit(self._stop_reason)
 
