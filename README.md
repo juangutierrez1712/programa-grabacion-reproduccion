@@ -7,7 +7,7 @@ Aplicación de escritorio para Windows con dos secciones:
   como **WAV** (sin pérdida) o **MP3** (320 kbps). Botón **DETENER** para parar a mano.
 * **Playlists**: pestaña propia para crear, renombrar, duplicar, ordenar y reproducir listas, con
   reproducción continua, bucle, salto a la siguiente playlist y aleatorio. Menú **⋮** por canción.
-* **Reproducción**: dos decks con CUE y **8 HOT CUEs**, waveform con zoom y **audio scrubbing**,
+* **Reproducción**: dos decks con CUE y **16 HOT CUEs** (1-8 también desde el controlador), waveform con zoom y **audio scrubbing**,
   explorador de archivos y control con un **controlador Pioneer DJ (DDJ-FLX4 / DDJ-400)**:
   botones que se iluminan, perilla BROWSE para navegar listas y carpetas, botones LOAD y pads.
 
@@ -33,7 +33,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.5.0.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.5.2.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -63,7 +63,8 @@ El logo está en `grabadeck/assets/` (`icon.ico`, `icon.png`, `logo.png`); se re
    un aviso en amarillo; si el dispositivo se desconecta, la grabación se detiene y conserva lo grabado.
 2. Pulsa **GRABAR** y dale *play* a la música (Spotify, YouTube, etc.). El silencio previo se recorta.
 3. Cuando la canción termina, la grabación se detiene sola y aparece en *Canciones grabadas*.
-   El botón **💾 GUARDAR COMO…** se ilumina: ábrelo, elige carpeta, nombre y tipo (**WAV** o **MP3**).
+   El botón **💾 GUARDAR COMO…** se ilumina: ábrelo, elige carpeta, nombre y tipo. **MP3 es el formato
+   por defecto**; WAV queda como segunda opción en «Archivos de tipo».
    Cada fila tiene también su propio *Guardar como…* y 📂 para ver el archivo guardado en el Explorador.
    (O activa *Guardar automáticamente* para que se guarde sin preguntar.)
 4. **DETENER** corta en cualquier momento (se recorta el silencio final).
@@ -74,7 +75,7 @@ El recuadro **Nivel de grabación** funciona como el medidor de Audacity:
 * Barras L/R con escala en dBFS (−60 a 0), marca de pico retenido y línea azul del umbral de silencio.
 * **Pico** actual de cada canal y **Máximo** alcanzado (amarillo desde −3 dB, rojo en 0 dB).
 * **CLIP**: se enciende en rojo si la señal llegó a 0 dBFS (saturación). Clic para reiniciarlo.
-* **🎚 Ganancia** de −24 a +12 dB (control deslizante o número; **0 dB** = sin cambio). Se puede mover
+* **🎚 Ganancia** de −24 a +12 dB. **Siempre empieza en −12 dB** (el botón **−12 dB** la restablece). Se puede mover
   durante la grabación y se aplica en float 32 bits, sin degradar la calidad. El detector de fin de
   canción analiza la señal original, así que la ganancia no cambia cuándo corta.
 * **👂 Monitorear**: muestra el nivel sin grabar, para ajustar antes de empezar.
@@ -123,7 +124,8 @@ panel de volumen): Spotify, Chrome/Edge, Firefox, el Reproductor de Windows, Tid
 
 * **Explorador** (carpetas del equipo), **Listas de reproducción** (crear, renombrar, eliminar,
   agregar pistas arrastrando, ordenar ▲▼, quitar) y **tabla de pistas** con búsqueda.
-* **Decks A y B**: PLAY/PAUSA, CUE estilo CDJ, 8 HOT CUEs (se guardan por pista), volumen, tempo
+* **Decks A y B**: PLAY/PAUSA, CUE estilo CDJ, **16 HOT CUEs** por deck (se guardan por pista; 1-8 en la
+  fila de arriba también con los pads del controlador, 9-16 en la fila de abajo solo con clic), volumen, tempo
   (±8 %, varispeed), crossfader y master. Arrastra archivos a un deck para cargarlos.
 
 ### Vista: mostrar u ocultar secciones
@@ -154,7 +156,17 @@ bajo), **verde/amarillo = medios**, **azul = agudos**.
 ### Pestaña Playlists
 
 * **Nueva, Renombrar, Duplicar, Eliminar** (no borra los archivos de música). Para cambiar el orden
-  de las playlists, **arrástralas** arriba o abajo (o usa ▲▼). Importar/Exportar **M3U**.
+  de las playlists, **arrástralas** arriba o abajo (o usa ▲▼).
+* **Importar…**: convierte una **carpeta de canciones** en una playlist con el mismo nombre de la
+  carpeta. Se puede navegar por cualquier carpeta, pero solo se importan las que contienen archivos de
+  audio y **ninguna subcarpeta** (el botón «Importar» se activa solo en esas). También se puede
+  **arrastrar la carpeta** desde el Explorador de Windows al espacio vacío de la lista de playlists.
+  (Importar/Exportar listas M3U sigue disponible con clic derecho en la lista.)
+* **Arrastrar desde el Explorador de Windows** a cualquier panel: sobre una playlist de la izquierda
+  la añade a esa playlist; en el panel central, a la playlist abierta; en el Mix, al Mix. Las
+  carpetas se añaden con todas sus canciones. Los archivos originales nunca se mueven ni se borran.
+* Las ventanas para elegir archivos **recuerdan la última carpeta** usada (música, importar, guardar
+  grabaciones…) y tienen flechas de navegación blancas.
 * Cada panel (la playlist del centro y el Mix) tiene **sus propios controles**, que solo manejan la
   música de ese panel: **▶ Reproducir** (en Deck A o B), **⏮ anterior**, **⏯ pausar/reanudar** y
   **⏭ siguiente**. Por ejemplo, ⏯ del centro nunca pausa el Mix, y Reproducir del centro siempre

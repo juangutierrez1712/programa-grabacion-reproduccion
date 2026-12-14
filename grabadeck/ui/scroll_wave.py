@@ -137,12 +137,13 @@ class ScrollingWaveform(QWidget):
                 continue
             x = x_of(hc)
             if -20 <= x <= w + 20:
-                c = QColor(WaveformOverview.HOTCUE_COLORS[i % 8])
+                c = QColor(WaveformOverview.HOTCUE_COLORS[i % len(WaveformOverview.HOTCUE_COLORS)])
+                tag_w = 16 if i < 9 else 22          # etiquetas de dos dígitos (10-16)
                 p.setPen(QPen(c, 2))
                 p.drawLine(int(x), 0, int(x), h)
-                p.fillRect(QRectF(x, 0, 16, 14), c)
+                p.fillRect(QRectF(x, 0, tag_w, 14), c)
                 p.setPen(QColor("#0b0d10"))
-                p.drawText(QRectF(x, 0, 16, 14), Qt.AlignCenter, str(i + 1))
+                p.drawText(QRectF(x, 0, tag_w, 14), Qt.AlignCenter, str(i + 1))
         # playhead
         p.setPen(QPen(QColor("#ffffff"), 2))
         p.drawLine(int(w / 2), 0, int(w / 2), h)

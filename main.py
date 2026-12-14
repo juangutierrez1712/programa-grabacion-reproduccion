@@ -30,6 +30,22 @@ def _install_crash_log() -> None:
     globals()["_crash_log_file"] = log   # mantener el archivo abierto
 
 
+def _load_spanish(app) -> None:
+    """Textos de Qt en español («Buscar en», «Nombre», «Guardar», «Cancelar»…)."""
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+    from grabadeck.paths import resource_path
+    folders = [QLibraryInfo.path(QLibraryInfo.TranslationsPath), str(resource_path("translations"))]
+    app._translators = []
+    for name in ("qtbase_es", "qt_es"):
+        for folder in folders:
+            tr = QTranslator(app)
+            if tr.load(name, folder):
+                app.installTranslator(tr)
+                app._translators.append(tr)
+                break
+    QLocale.setDefault(QLocale(QLocale.Spanish, QLocale.Colombia))
+
+
 def main() -> int:
     _install_crash_log()
     if sys.platform == "win32":
@@ -44,6 +60,7 @@ def main() -> int:
     QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    _load_spanish(app)
     app.setStyle("Fusion")
     app.setPalette(dark_palette())
     app.setStyleSheet(STYLESHEET)

@@ -21,7 +21,10 @@ from ..recording.exporter import export_audio, safe_filename, unique_path
 from ..recording.recorder import Recorder, Segment
 from ..settings import Settings
 from .theme import set_lit
+from . import file_dialogs as fd
 from .widgets import ScaledLevelMeter
+
+DEFAULT_GAIN_DB = -12.0
 
 REASONS = {"silencio": "Silencio al final", "silencio largo": "Silencio muy largo", "metadatos": "Cambio de pista",
            "caida": "Transición corta", "fragmento": "Fragmento corto", "manual": "Detenido a mano",
@@ -154,9 +157,9 @@ class RecordTab(QWidget):
         self.gain_spin.valueChanged.connect(self._set_gain)
         gain_row.addWidget(self.gain_slider, 1)
         gain_row.addWidget(self.gain_spin)
-        zero = QPushButton("0 dB")
-        zero.setToolTip("Sin cambio de volumen")
-        zero.clicked.connect(lambda: self.gain_spin.setValue(0.0))
+        zero = QPushButton("\u221212 dB")
+        zero.setToolTip("Volver a la ganancia predeterminada (\u221212 dB)")
+        zero.clicked.connect(lambda: self.gain_spin.setValue(DEFAULT_GAIN_DB))
         gain_row.addWidget(zero)
         self.suggest_btn = QPushButton("Ajustar al máximo")
         self.suggest_btn.setToolTip("Calcula la ganancia para que el pico más alto medido quede en −1 dBFS")
@@ -296,7 +299,7 @@ class RecordTab(QWidget):
         right.addWidget(note)
         right.addStretch(1)
 
-        self.gain_spin.setValue(float(self.rs.get("gain_db", 0.0)))
+        self.gain_spin.setValue(DEFAULT_GAIN_DB)     # siempre empieza en -12 dB (pedido del cliente)
         self._set_gain(self.gain_spin.value())
         self._fill_devices()
         QTimer.singleShot(900, self.recover_sessions)
@@ -318,7 +321,7 @@ class RecordTab(QWidget):
         return f"…/{p.parent.name}/{p.name}" if len(str(p)) > 40 else str(p)
 
     def _pick_auto_dir(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Carpeta para guardar", self.rs["auto_save_dir"])
+        d = fd.existing_dir(self, "Carpeta para guardar", "recordings", start=self.rs["auto_save_dir"])
         if d:
             self.rs["auto_save_dir"] = d
             self.auto_dir.setText(self._short(d))
@@ -460,8 +463,7 @@ class RecordTab(QWidget):
         """Grabación simulada desde un archivo (para probar la detección del final)."""
         if self.recorder.recording:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Archivo para simular la captura", "",
-                                              "Audio (*.wav *.flac *.mp3 *.ogg *.aiff)")
+        path = fd.open_file(self, "Archivo para simular la captura")
         if not path:
             return
         speed, ok = QInputDialog.getItem(self, "Velocidad de simulación", "Velocidad:",
@@ -726,17 +728,18 @@ class RecordTab(QWidget):
 
     def save_as(self, seg: Segment, fmt: Optional[str] = None) -> None:
         """Diálogo «Guardar como»: el usuario elige carpeta, nombre y formato (WAV o MP3)."""
-        fmt = fmt or self.rs.get("last_save_format", "wav")
-        start_dir = self.rs.get("last_export_dir") or str(Path.home())
-        suggested = str(Path(start_dir) / f"{safe_filename(seg.display_name())}.{fmt}")
-        order = [fmt] + [f for f in ("wav", "mp3") if f != fmt]
-        path, chosen = QFileDialog.getSaveFileName(
-            self, "Guardar grabación como…", suggested, ";;".join(self.FILTERS[f] for f in order), self.FILTERS[fmt])
+        fmt = fmt or "mp3"            # MP3 por defecto; WAV queda como segunda opción
+        if not fd._dirs().get("recordings") and self.rs.get("last_export_dir"):
+            fd.remember("recordings", self.rs["last_export_dir"])
+        order = [fmt] + [f for f in ("mp3", "wav") if f != fmt]
+        path, chosen = fd.save_file(self, "Guardar grabación como…", "recordings",
+                                    f"{safe_filename(seg.display_name())}.{fmt}",
+                                    [self.FILTERS[f] for f in order], self.FILTERS[fmt])
         if not path:
             return
         ext = Path(path).suffix.lower().lstrip(".")
         if ext not in ("wav", "mp3"):
-            ext = "mp3" if chosen == self.FILTERS["mp3"] else "wav"
+            ext = "wav" if chosen == self.FILTERS["wav"] else "mp3"
             path = str(Path(path).with_suffix(f".{ext}"))
         self.rs["last_export_dir"] = str(Path(path).parent)
         self.rs["last_save_format"] = ext

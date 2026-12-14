@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QPushButton, QS
                                QVBoxLayout, QWidget)
 
 from ..library.scanner import fmt_time
-from ..player.deck import N_HOTCUES, Deck
+from ..player.deck import N_HOTCUES, N_PHYSICAL_HOTCUES, Deck
 from .theme import ACCENT_A, ACCENT_B, set_lit, set_prop
 from .widgets import WaveformOverview
 
@@ -77,23 +77,28 @@ class DeckWidget(QWidget):
         transport.addWidget(self.cue_btn)
         transport.addWidget(self.play_btn)
         transport.addStretch(1)
-        hint = QLabel("Pads: clic = crear/saltar · clic derecho = borrar")
+        hint = QLabel("Pads: clic = crear/saltar · clic derecho = borrar · 1-8 también en el controlador")
         hint.setProperty("class", "muted")
         transport.addWidget(hint)
         main.addLayout(transport)
 
         pads = QGridLayout()
-        pads.setSpacing(6)
+        pads.setSpacing(4)
         self.pads: list[QPushButton] = []
         for i in range(N_HOTCUES):
             b = QPushButton(str(i + 1))
             b.setProperty("pad", "true")
             b.setProperty("deck", str(d))
+            if i >= N_PHYSICAL_HOTCUES:
+                b.setProperty("padExtra", "true")      # 9-16: sin botón físico en el controlador
+                b.setToolTip(f"HOT CUE {i + 1} (solo con clic) · clic = crear/saltar · clic derecho = borrar")
+            else:
+                b.setToolTip(f"HOT CUE {i + 1} (clic o pad {i + 1} del controlador) · clic derecho = borrar")
             b.setContextMenuPolicy(Qt.CustomContextMenu)
             b.pressed.connect(lambda *_, i=i: self._pad_press(i))
             b.released.connect(lambda *_, i=i: self.deck.hotcue_release(i))
             b.customContextMenuRequested.connect(lambda _pos, i=i: self._pad_clear(i))
-            pads.addWidget(b, i // 4, i % 4)
+            pads.addWidget(b, i // 8, i % 8)       # fila de arriba 1-8, fila de abajo 9-16
             self.pads.append(b)
         main.addLayout(pads)
 
@@ -126,7 +131,7 @@ class DeckWidget(QWidget):
 
     def dragEnterEvent(self, ev):
         if ev.mimeData().hasUrls():
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
     def dropEvent(self, ev):
         urls = [u.toLocalFile() for u in ev.mimeData().urls() if u.isLocalFile()]

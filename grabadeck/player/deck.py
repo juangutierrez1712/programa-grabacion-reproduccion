@@ -12,7 +12,8 @@ from typing import Optional
 
 import numpy as np
 
-N_HOTCUES = 8
+N_HOTCUES = 16          # 1-8: pads del controlador y clic · 9-16: solo clic
+N_PHYSICAL_HOTCUES = 8  # pads físicos del DDJ en modo HOT CUE
 
 
 class Deck:

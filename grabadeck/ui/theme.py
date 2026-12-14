@@ -22,7 +22,8 @@ QPushButton[role="transport"] {{ font-weight: 700; min-height: 34px; }}
 QPushButton[lit="true"] {{ background: #1f3d2a; border: 2px solid #3dff8a; color: #d9ffe8; }}
 QPushButton[lit="true"][deck="0"] {{ background: #12364a; border: 2px solid {ACCENT_A}; color: #e6f7ff; }}
 QPushButton[lit="true"][deck="1"] {{ background: #4a2a12; border: 2px solid {ACCENT_B}; color: #fff0e6; }}
-QPushButton[pad="true"] {{ min-width: 40px; min-height: 30px; font-weight: 700; color: #7d8696; }}
+QPushButton[pad="true"] {{ min-width: 26px; min-height: 30px; padding: 4px 2px; font-weight: 700; color: #7d8696; }}
+QPushButton[padExtra="true"] {{ background: #1b1f27; border-style: dashed; }}
 QPushButton[pad="true"][lit="true"] {{ color: #ffffff; }}
 QPushButton[flash="true"] {{ background: #ffffff; color: #111; }}
 QPushButton#recButton {{ background: #3a1218; border: 2px solid #7a2430; color: #ffb3bd; font-size: 14pt;
@@ -44,6 +45,7 @@ QTreeView, QListWidget, QTableWidget, QTableView {{ background: #15181e; alterna
     border: 1px solid #2a2f3a; border-radius: 6px; selection-background-color: #2a4a6e; gridline-color: #232833; }}
 QHeaderView::section {{ background: #1c2028; color: #9aa3b5; border: none; padding: 5px; }}
 QWidget[browseFocus="true"] {{ border: 2px solid #3dff8a; }}
+QWidget[dropTarget="true"] {{ border: 2px dashed #3dff8a; border-radius: 8px; }}
 QSlider::groove:horizontal {{ height: 6px; background: #2a2f3a; border-radius: 3px; }}
 QSlider::handle:horizontal {{ width: 18px; margin: -7px 0; background: #d0d5df; border-radius: 4px; }}
 QSlider::groove:vertical {{ width: 6px; background: #2a2f3a; border-radius: 3px; }}

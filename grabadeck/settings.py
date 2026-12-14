@@ -22,11 +22,11 @@ DEFAULTS: dict[str, Any] = {
         "wav_subtype": "FLOAT",       # FLOAT (exacto), PCM_24, PCM_16
         "mp3_bitrate": 320,
         "auto_save": False,
-        "auto_save_format": "wav",
+        "auto_save_format": "mp3",
         "auto_save_dir": str(default_music_dir()),
         "last_export_dir": str(default_music_dir()),
-        "last_save_format": "wav",
-        "gain_db": 0.0,               # ganancia de grabación en dB
+        "last_save_format": "mp3",
+        "gain_db": -12.0,             # ganancia de grabación en dB (siempre arranca en -12)
     },
     "player": {
         "output_device": "",          # "Nombre (API)"; "" = predeterminada de Windows

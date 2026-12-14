@@ -386,7 +386,7 @@ class LibraryStore:
 
     def cues_for(self, path: str) -> tuple[float, list]:
         entry = self.cues.get(str(Path(path)), {})
-        return float(entry.get("cue", 0.0)), list(entry.get("hotcues", [None] * 8))
+        return float(entry.get("cue", 0.0)), list(entry.get("hotcues", [None] * 16))
 
     def save_cues(self, path: str, cue_s: float, hotcues: list) -> None:
         self.cues[str(Path(path))] = {"cue": round(cue_s, 4),

@@ -629,6 +629,6 @@ class PlayerTab(QWidget):
             if self.midi.is_connected():
                 self.midi.led("play", i, dk.playing or (dk.loaded and self._blink))
                 self.midi.led("cue", i, dk.loaded and not dk.playing and (dk.at_cue() or self._blink))
-                for h in range(8):
+                for h in range(8):           # solo 1-8 tienen pad (y LED) en el controlador
                     self.midi.led("hotcue", i, dk.loaded and dk.hotcues[h] is not None, index=h)
                 self.midi.vu(i, min(1.0, dk.peak) if dk.playing else 0.0)

@@ -7,7 +7,10 @@ if not exist .venv (
 call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
-pyinstaller --noconfirm --clean --windowed --name GrabaDeck ^
+REM Traduccion al espanol de los textos de Qt (ventanas de archivo, botones Aceptar y Cancelar)
+set TRANS=
+if exist ".venv\Lib\site-packages\PySide6\translations\qtbase_es.qm" set TRANS=--add-data ".venv\Lib\site-packages\PySide6\translations\qtbase_es.qm;grabadeck\translations"
+pyinstaller --noconfirm --clean --windowed --name GrabaDeck %TRANS% ^
   --icon "grabadeck\assets\icon.ico" ^
   --add-data "grabadeck\mappings;grabadeck\mappings" ^
   --add-data "grabadeck\assets;grabadeck\assets" ^

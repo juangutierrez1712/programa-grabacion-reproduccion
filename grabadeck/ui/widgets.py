@@ -59,7 +59,9 @@ class WaveformOverview(QWidget):
     """Forma de onda completa con cabezal, CUE y HOT CUEs. Clic para saltar."""
     seek_requested = Signal(float)   # fracción 0..1
 
-    HOTCUE_COLORS = ["#ff3b4e", "#ff8a3d", "#ffd23d", "#3dff8a", "#2fb8ff", "#5b6cff", "#c06bff", "#ff5bd0"]
+    HOTCUE_COLORS = ["#ff3b4e", "#ff8a3d", "#ffd23d", "#3dff8a", "#2fb8ff", "#5b6cff", "#c06bff", "#ff5bd0",
+                     # 9-16: tonos distintos para no confundirlos con 1-8
+                     "#ff9aa5", "#ffc49a", "#fff09a", "#a8ffcb", "#9adcff", "#a9b2ff", "#dcb0ff", "#ffaee6"]
 
     def __init__(self, accent: str, parent=None):
         super().__init__(parent)
@@ -105,7 +107,7 @@ class WaveformOverview(QWidget):
             for i, hc in enumerate(self.hotcues):
                 if hc is not None:
                     x = int(hc * w)
-                    p.fillRect(x - 1, 0, 3, 10, QColor(self.HOTCUE_COLORS[i % 8]))
+                    p.fillRect(x - 1, 0, 3, 10, QColor(self.HOTCUE_COLORS[i % len(self.HOTCUE_COLORS)]))
             p.setPen(QPen(QColor("#ffffff"), 2))
             p.drawLine(played, 0, played, h)
         else:

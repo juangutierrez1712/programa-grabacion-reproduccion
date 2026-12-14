@@ -25,6 +25,7 @@ from ..library.scanner import fmt_time, list_folder, track_info
 from ..library.store import LibraryStore
 from ..player.decoder import is_audio
 from .theme import set_prop
+from . import file_dialogs as fd
 from .track_menu import MORE, build_track_menu
 
 PL_ROLE = Qt.UserRole + 1
@@ -65,11 +66,11 @@ class TrackTable(QTableWidget):
 
     def dragEnterEvent(self, ev):
         if ev.mimeData().hasUrls() and ev.source() is not self:
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
     def dragMoveEvent(self, ev):
         if ev.mimeData().hasUrls() and ev.source() is not self:
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
     def dropEvent(self, ev):
         paths = []
@@ -81,7 +82,7 @@ class TrackTable(QTableWidget):
                 paths.append(p)
         if paths:
             self.files_dropped.emit(paths)
-        ev.acceptProposedAction()
+        ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
 
 class PlaylistList(QListWidget):
@@ -94,13 +95,13 @@ class PlaylistList(QListWidget):
 
     def dragEnterEvent(self, ev):
         if ev.mimeData().hasUrls():
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
     def dragMoveEvent(self, ev):
         item = self.itemAt(ev.position().toPoint())
         if ev.mimeData().hasUrls() and item is not None:
             self.setCurrentItem(item)
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
         else:
             ev.ignore()
 
@@ -117,7 +118,7 @@ class PlaylistList(QListWidget):
                 paths.append(p)
         if paths:
             self.tracks_dropped.emit(item.data(PL_ROLE), paths)
-        ev.acceptProposedAction()
+        ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
 
 class LibraryPanel(QWidget):
@@ -496,8 +497,7 @@ class LibraryPanel(QWidget):
             self._add_to_playlist(pl.id, paths)
 
     def _add_files_dialog(self) -> None:
-        files, _ = QFileDialog.getOpenFileNames(self, "Agregar archivos de audio", str(Path.home()),
-                                                "Audio (*.mp3 *.wav *.flac *.ogg *.aiff *.aif *.m4a *.aac)")
+        files = fd.open_files(self, "Agregar archivos de audio")
         if not files:
             return
         if self.source[0] == "playlist":
@@ -617,8 +617,7 @@ class LibraryPanel(QWidget):
         if not self.store.missing_paths():
             QMessageBox.information(self, "Archivos perdidos", "Todas las pistas de la biblioteca están en su lugar.")
             return
-        folder = QFileDialog.getExistingDirectory(
-            self, "¿Dónde está ahora tu música? (se buscará también en subcarpetas)", str(Path.home()))
+        folder = fd.existing_dir(self, "¿Dónde está ahora tu música? (se buscará también en subcarpetas)")
         if not folder:
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -647,14 +646,13 @@ class LibraryPanel(QWidget):
             QMessageBox.information(self, "Exportar M3U", "Abre primero una lista de reproducción.")
             return
         pl = self.store.get(self.source[1])
-        path, _ = QFileDialog.getSaveFileName(self, "Exportar lista", str(Path.home() / f"{pl.name}.m3u8"),
-                                              "Lista M3U (*.m3u8 *.m3u)")
+        path, _ = fd.save_file(self, "Exportar lista", "lists", f"{pl.name}.m3u8", ["Lista M3U (*.m3u8 *.m3u)"])
         if path:
             n = self.store.export_m3u(pl.id, path)
             self.status_message.emit(f"Lista exportada ({n} pistas): {path}")
 
     def import_m3u(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Importar lista", str(Path.home()), "Lista M3U (*.m3u8 *.m3u)")
+        path = fd.open_file(self, "Importar lista M3U", "lists", "Lista M3U (*.m3u8 *.m3u)")
         if path:
             pl = self.store.import_m3u(path)
             self.reload_playlists()
@@ -664,16 +662,14 @@ class LibraryPanel(QWidget):
 
     def export_backup(self) -> None:
         import time as _t
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Guardar copia de seguridad",
-            str(Path.home() / f"GrabaDeck-biblioteca-{_t.strftime('%Y%m%d')}.json"), "Biblioteca GrabaDeck (*.json)")
+        path, _ = fd.save_file(self, "Guardar copia de seguridad", "backup",
+                               f"GrabaDeck-biblioteca-{_t.strftime('%Y%m%d')}.json", ["Biblioteca GrabaDeck (*.json)"])
         if path:
             self.store.export_backup(path)
             self.status_message.emit(f"Copia de seguridad guardada: {path}")
 
     def import_backup(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Restaurar copia de seguridad", str(self.store.backup_dir),
-                                              "Biblioteca GrabaDeck (*.json)")
+        path = fd.open_file(self, "Restaurar copia de seguridad", "backup", "Biblioteca GrabaDeck (*.json)")
         if not path:
             return
         if QMessageBox.question(self, "Restaurar", "Se reemplazarán tus listas y HOT CUEs actuales por los de la "

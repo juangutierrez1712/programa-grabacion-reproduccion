@@ -108,6 +108,39 @@ def _draw(name: str, color: QColor, p: QPainter) -> None:
         p.setBrush(QColor("#1a1e26"))
         p.drawRect(QRectF(19, 10, 22, 14))
         p.drawRoundedRect(QRectF(17, 33, 30, 21), 2, 2)
+    elif name in ("back", "forward", "parent"):
+        # flecha gruesa: cuerpo + punta
+        pen = QPen(color, 7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        path = QPainterPath()
+        if name == "back":
+            path.moveTo(50, 32); path.lineTo(16, 32)
+            path.moveTo(30, 16); path.lineTo(14, 32); path.lineTo(30, 48)
+        elif name == "forward":
+            path.moveTo(14, 32); path.lineTo(48, 32)
+            path.moveTo(34, 16); path.lineTo(50, 32); path.lineTo(34, 48)
+        else:   # carpeta superior
+            path.moveTo(32, 52); path.lineTo(32, 16)
+            path.moveTo(16, 30); path.lineTo(32, 14); path.lineTo(48, 30)
+        p.drawPath(path)
+    elif name == "newfolder":
+        path = QPainterPath()
+        path.moveTo(6, 18); path.lineTo(22, 18); path.lineTo(27, 24); path.lineTo(48, 24)
+        path.lineTo(48, 52); path.lineTo(6, 52); path.closeSubpath()
+        p.drawPath(path)
+        p.setBrush(QColor("#1a1e26"))
+        p.drawRoundedRect(QRectF(24, 33, 18, 5), 1, 1)
+        p.drawRoundedRect(QRectF(30.5, 27, 5, 17), 1, 1)
+    elif name == "listmode":
+        for i in range(4):
+            p.drawRoundedRect(QRectF(10, 12 + i * 11, 8, 7), 1, 1)
+            p.drawRoundedRect(QRectF(22, 13 + i * 11, 32, 5), 1, 1)
+    elif name == "detailmode":
+        for i in range(4):
+            p.drawRoundedRect(QRectF(10, 12 + i * 11, 20, 5), 1, 1)
+            p.drawRoundedRect(QRectF(34, 12 + i * 11, 9, 5), 1, 1)
+            p.drawRoundedRect(QRectF(46, 12 + i * 11, 9, 5), 1, 1)
     elif name == "folder":
         path = QPainterPath()
         path.moveTo(8, 18)

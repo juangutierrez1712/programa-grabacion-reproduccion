@@ -26,6 +26,7 @@ from ..library.scanner import fmt_time, list_folder, track_info
 from ..library.store import MIX_ID, LibraryStore
 from ..player.decoder import is_audio
 from .theme import set_lit, set_prop
+from . import file_dialogs as fd
 from .icons import icon
 from .track_menu import MORE, build_track_menu, show_in_folder
 from ..player.autoplay import group_of
@@ -37,11 +38,48 @@ COL_NOW, COL_NUM, COL_TITLE, COL_ARTIST, COL_DUR, COL_CUES, COL_MORE = range(7)
 PL_MIME = "application/x-grabadeck-playlist"
 
 
+def _local_paths(md) -> list[str]:
+    return [u.toLocalFile() for u in md.urls() if u.isLocalFile()]
+
+
+class _DropZone(QWidget):
+    """Panel completo que acepta archivos/carpetas arrastrados desde el Explorador de
+    Windows (también sobre títulos, botones o el espacio vacío del panel)."""
+    paths_dropped = Signal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls():
+            ev.setDropAction(Qt.CopyAction)
+            ev.accept()
+            set_prop(self, "dropTarget", "true")
+
+    def dragMoveEvent(self, ev):
+        if ev.mimeData().hasUrls():
+            ev.setDropAction(Qt.CopyAction)
+            ev.accept()
+
+    def dragLeaveEvent(self, ev):
+        set_prop(self, "dropTarget", "false")
+
+    def dropEvent(self, ev):
+        set_prop(self, "dropTarget", "false")
+        paths = _local_paths(ev.mimeData())
+        if paths:
+            self.paths_dropped.emit(paths)
+        ev.setDropAction(Qt.CopyAction)   # copiar, nunca mover el archivo original
+        ev.accept()
+
+
 class _PlaylistList(QListWidget):
     """Lista de playlists: arrastrar una playlist arriba/abajo la reordena; soltar
     canciones o carpetas sobre una playlist las añade."""
     files_dropped = Signal(str, list)
     playlist_moved = Signal(str, int)      # id, nueva posición
+    folders_dropped = Signal(list)         # carpetas soltadas en el espacio vacío -> nuevas playlists
 
     def __init__(self):
         super().__init__()
@@ -72,19 +110,20 @@ class _PlaylistList(QListWidget):
 
     def dragEnterEvent(self, ev):
         if ev.mimeData().hasFormat(PL_MIME) or ev.mimeData().hasUrls():
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
     def dragMoveEvent(self, ev):
         md = ev.mimeData()
         if md.hasFormat(PL_MIME):
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
             super().dragMoveEvent(ev)       # dibuja la línea de inserción
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
             return
         it = self.itemAt(ev.position().toPoint())
-        if md.hasUrls() and it is not None:
-            self.setCurrentItem(it)
-            ev.acceptProposedAction()
+        if md.hasUrls():
+            if it is not None:
+                self.setCurrentItem(it)
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
         else:
             ev.ignore()
 
@@ -97,9 +136,11 @@ class _PlaylistList(QListWidget):
             ev.accept()
             return
         it = self.itemAt(ev.position().toPoint())
-        if it is not None:
+        if it is not None:          # sobre una playlist: añadir las canciones (de carpetas también)
             self.files_dropped.emit(it.data(PL_ROLE), _paths_from(ev.mimeData()))
-            ev.acceptProposedAction()
+        else:                       # en el espacio vacío: cada carpeta se importa como playlist nueva
+            self.folders_dropped.emit(_local_paths(ev.mimeData()))
+        ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
 
 class _TrackTable(QTableWidget):
@@ -151,11 +192,11 @@ class _TrackTable(QTableWidget):
 
     def dragEnterEvent(self, ev):
         if ev.mimeData().hasUrls():
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
     def dragMoveEvent(self, ev):
         if ev.mimeData().hasUrls():
-            ev.acceptProposedAction()
+            ev.setDropAction(Qt.CopyAction); ev.accept()   # copiar, nunca mover el archivo original
 
     def dropEvent(self, ev):
         row = self._drop_row(ev)
@@ -216,6 +257,7 @@ class PlaylistsTab(QWidget):
         self.lists.itemDoubleClicked.connect(lambda *_: self.rename_playlist())
         self.lists.files_dropped.connect(self._add_to)
         self.lists.playlist_moved.connect(lambda pid, pos: self.store.move_playlist_to(pid, pos))
+        self.lists.folders_dropped.connect(self.import_folders)
         self.lists.setContextMenuPolicy(Qt.CustomContextMenu)
         self.lists.customContextMenuRequested.connect(self._list_menu)
         self.lists.itemClicked.connect(lambda *_: self.set_focus(self.FOCUS_LISTS))
@@ -223,18 +265,20 @@ class PlaylistsTab(QWidget):
         io = QHBoxLayout()
         io.addWidget(self._btn("", "Subir playlist (también puedes arrastrarla)", lambda: self._move_playlist(-1), 40, "up"))
         io.addWidget(self._btn("", "Bajar playlist (también puedes arrastrarla)", lambda: self._move_playlist(1), 40, "down"))
-        io.addWidget(self._btn("Importar…", "Importar una lista .m3u/.m3u8", self.import_m3u))
+        io.addWidget(self._btn("Importar…", "Importar una carpeta de canciones como playlist "
+                               "(la playlist tendrá el nombre de la carpeta)", self.import_folder, icon_name="folder"))
         io.addWidget(self._btn("Exportar…", "Exportar la playlist abierta a .m3u8", self.export_m3u))
         ll.addLayout(io)
-        hint = QLabel("Arrastra una playlist para cambiar su orden. Suelta canciones o carpetas "
-                      "sobre una playlist para añadirlas.")
+        hint = QLabel("Arrastra una playlist para cambiar su orden. Suelta una carpeta aquí para "
+                      "importarla como playlist, o canciones sobre una playlist para añadirlas.")
         hint.setWordWrap(True)
         hint.setProperty("class", "muted")
         ll.addWidget(hint)
         split.addWidget(left)
 
         # ================= derecha: canciones y reproducción
-        right = QWidget()
+        right = _DropZone()
+        right.paths_dropped.connect(self._dropped_on_center)
         rl = QVBoxLayout(right)
         rl.setContentsMargins(6, 0, 0, 0)
         head = QHBoxLayout()
@@ -536,6 +580,8 @@ class PlaylistsTab(QWidget):
         if not it:
             menu = QMenu(self)
             menu.addAction("＋ Nueva playlist…", self.new_playlist)
+            menu.addAction("Importar carpeta como playlist…", self.import_folder)
+            menu.addAction("Importar lista M3U…", self.import_m3u)
             menu.exec(self.lists.viewport().mapToGlobal(pos))
             return
         self.lists.setCurrentItem(it)
@@ -548,8 +594,67 @@ class PlaylistsTab(QWidget):
         menu.addAction("Eliminar…", self.delete_playlist)
         menu.exec(self.lists.viewport().mapToGlobal(pos))
 
+    # ------------------------------------------------------------------ importar carpetas
+    @staticmethod
+    def _expand(paths: list[str]) -> list[str]:
+        out = []
+        for p in paths:
+            if Path(p).is_dir():
+                out += list_folder(p, recursive=True)
+            elif is_audio(p):
+                out.append(p)
+        return out
+
+    def _unique_name(self, name: str) -> str:
+        names = {p.name for p in self.store.playlists}
+        if name not in names:
+            return name
+        k = 2
+        while f"{name} ({k})" in names:
+            k += 1
+        return f"{name} ({k})"
+
+    def import_folder(self) -> None:
+        """Botón «Importar…»: elegir una carpeta que contenga solo audios."""
+        folder = fd.pick_playlist_folder(self)
+        if folder:
+            self.import_folders([folder])
+
+    def import_folders(self, folders: list[str]) -> None:
+        """Cada carpeta (solo con audios, sin subcarpetas) se vuelve una playlist con su nombre."""
+        done, problems, last = [], [], None
+        for folder in folders:
+            if not Path(folder).is_dir():
+                continue
+            ok, msg, _n = fd.folder_status(folder)
+            if not ok:
+                problems.append(msg)
+                continue
+            pl = self.store.create(self._unique_name(Path(folder).name))
+            self.store.add_tracks(pl.id, list_folder(folder))
+            done.append(f"«{pl.name}» ({len(pl.tracks)} canciones)")
+            last = pl
+        if last:
+            self.select_playlist(last.id)
+            self.status_message.emit("Playlist importada: " + ", ".join(done))
+        if problems:
+            QMessageBox.information(self, "Importar playlist",
+                                    "No se importaron estas carpetas:\n\n" + "\n".join(problems)
+                                    + "\n\nSolo se pueden importar carpetas que contengan archivos de audio "
+                                      "y ninguna subcarpeta.")
+        elif not done and folders:
+            self.status_message.emit("Suelta carpetas para crear playlists, o canciones sobre una playlist.")
+
+    def _dropped_on_center(self, paths: list[str]) -> None:
+        if self.current_id:
+            self._add_to(self.current_id, self._expand(paths))
+        elif any(Path(p).is_dir() for p in paths):
+            self.import_folders([p for p in paths if Path(p).is_dir()])
+        else:
+            QMessageBox.information(self, "Playlists", "Primero crea o elige una playlist para añadir las canciones.")
+
     def import_m3u(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Importar lista", str(Path.home()), "Lista M3U (*.m3u8 *.m3u)")
+        path = fd.open_file(self, "Importar lista M3U", "lists", "Lista M3U (*.m3u8 *.m3u)")
         if path:
             pl = self.store.import_m3u(path)
             self.select_playlist(pl.id)
@@ -559,8 +664,7 @@ class PlaylistsTab(QWidget):
         pl = self.store.get(self.current_id) if self.current_id else None
         if not pl:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Exportar playlist", str(Path.home() / f"{pl.name}.m3u8"),
-                                              "Lista M3U (*.m3u8 *.m3u)")
+        path, _ = fd.save_file(self, "Exportar playlist", "lists", f"{pl.name}.m3u8", ["Lista M3U (*.m3u8 *.m3u)"])
         if path:
             n = self.store.export_m3u(pl.id, path)
             self.status_message.emit(f"Playlist exportada ({n} canciones): {path}")
@@ -712,8 +816,7 @@ class PlaylistsTab(QWidget):
         if not self.current_id:
             QMessageBox.information(self, "Playlists", "Primero crea o elige una playlist.")
             return
-        files, _ = QFileDialog.getOpenFileNames(self, "Añadir canciones", str(Path.home()),
-                                                "Audio (*.mp3 *.wav *.flac *.ogg *.aiff *.aif *.m4a *.aac)")
+        files = fd.open_files(self, "Añadir canciones")
         if files:
             self._add_to(self.current_id, files)
 
@@ -721,7 +824,7 @@ class PlaylistsTab(QWidget):
         if not self.current_id:
             QMessageBox.information(self, "Playlists", "Primero crea o elige una playlist.")
             return
-        folder = QFileDialog.getExistingDirectory(self, "Añadir carpeta (incluye subcarpetas)", str(Path.home()))
+        folder = fd.existing_dir(self, "Añadir carpeta (incluye subcarpetas)")
         if folder:
             self._add_to(self.current_id, list_folder(folder, recursive=True))
 
@@ -816,7 +919,8 @@ class PlaylistsTab(QWidget):
 
     # ------------------------------------------------------------------ MIX (lista temporal)
     def _build_mix_panel(self) -> QWidget:
-        box = QWidget()
+        box = _DropZone()
+        box.paths_dropped.connect(lambda paths: self._add_to(MIX_ID, self._expand(paths)))
         box.setObjectName("mixPanel")
         box.setStyleSheet("#mixPanel { background:#14171d; border-left:1px solid #2a2f3a; }")
         ml = QVBoxLayout(box)

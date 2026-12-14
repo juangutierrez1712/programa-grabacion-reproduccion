@@ -15,6 +15,8 @@ class MainWindow(QMainWindow):
     def __init__(self, settings: Settings):
         super().__init__()
         self.settings = settings
+        from . import file_dialogs
+        file_dialogs.configure(settings)      # las ventanas de archivo recuerdan la última carpeta
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(1360, 860)
         self.tabs = QTabWidget()

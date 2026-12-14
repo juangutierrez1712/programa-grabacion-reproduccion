@@ -6,7 +6,7 @@ Tres pestañas:
 
 1. **Grabación**: graba el audio del sistema (WASAPI loopback con PyAudioWPatch, float 32 bits sin
    remuestrear) y **detecta sola el final de cada canción**; exporta WAV o MP3 (LAME 320 kbps).
-2. **Reproducción**: 2 decks (CUE estilo CDJ, 8 HOT CUEs por pista, tempo varispeed, jog, volumen,
+2. **Reproducción**: 2 decks (CUE estilo CDJ, 16 HOT CUEs por pista — 1-8 también con los pads del DDJ, 9-16 solo clic —, tempo varispeed, jog, volumen,
    crossfader), waveform grande con zoom y **audio scrubbing**, explorador de archivos a todo el alto,
    salida de audio seleccionable (incluida la tarjeta del controlador, par de canales 1-2/3-4).
 3. **Playlists**: listas guardadas automáticamente (solo rutas + cues, como Serato/rekordbox),
@@ -54,8 +54,11 @@ salida por la tarjeta del DDJ, MIDI/LEDs reales y metadatos de Spotify/navegador
 * Íconos: usar `ui/icons.py` (dibujados, alto contraste), no emojis (en Windows salen azules y pequeños).
 * Diálogos de archivo de Qt (AA_DontUseNativeDialogs): el nativo de Windows carga extensiones del
   Explorador dentro del programa. No consultar dispositivos de audio mientras hay un diálogo abierto.
+* Ventanas de archivo: usar `ui/file_dialogs.py` (recuerda carpetas, flechas blancas, importar carpeta
+  solo con audios). Al aceptar arrastres usar SIEMPRE Qt.CopyAction (con «mover» Windows borra el original).
+* Valores por defecto pedidos por el cliente: ganancia −12 dB al abrir; «Guardar como» en MP3.
 * Grabaciones: cada sesión escribe `sesion-*.f32` + `.json` con sus canciones; al arrancar
   `find_recoverable_sessions()` ofrece recuperar lo no guardado.
 
 ## Estado
-Versión 0.5.0. Si el programa se cierra de golpe, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.
+Versión 0.5.2. Si el programa se cierra de golpe, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.
