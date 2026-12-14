@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QMimeData, QModelIndex, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QMimeData, QModelIndex, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QFileDialog, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
@@ -26,33 +26,76 @@ from ..library.scanner import fmt_time, list_folder, track_info
 from ..library.store import MIX_ID, LibraryStore
 from ..player.decoder import is_audio
 from .theme import set_lit, set_prop
+from .icons import icon
 from .track_menu import MORE, build_track_menu, show_in_folder
+from ..player.autoplay import group_of
 
 PL_ROLE = Qt.UserRole + 1
 COL_NOW, COL_NUM, COL_TITLE, COL_ARTIST, COL_DUR, COL_CUES, COL_MORE = range(7)
 
 
+PL_MIME = "application/x-grabadeck-playlist"
+
+
 class _PlaylistList(QListWidget):
+    """Lista de playlists: arrastrar una playlist arriba/abajo la reordena; soltar
+    canciones o carpetas sobre una playlist las añade."""
     files_dropped = Signal(str, list)
+    playlist_moved = Signal(str, int)      # id, nueva posición
 
     def __init__(self):
         super().__init__()
         self.setAcceptDrops(True)
-        self.setDragDropMode(QAbstractItemView.DropOnly)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDropIndicatorShown(True)
+
+    def mimeTypes(self):
+        return [PL_MIME]
+
+    def mimeData(self, items):
+        md = QMimeData()
+        if items:
+            md.setData(PL_MIME, items[0].data(PL_ROLE).encode("utf-8"))
+        return md
+
+    def supportedDropActions(self):
+        return Qt.MoveAction | Qt.CopyAction
+
+    def _drop_index(self, ev) -> int:
+        pos = ev.position().toPoint()
+        it = self.itemAt(pos)
+        if it is None:
+            return self.count()
+        r = self.row(it)
+        return r + 1 if pos.y() > self.visualItemRect(it).center().y() else r
 
     def dragEnterEvent(self, ev):
-        if ev.mimeData().hasUrls():
+        if ev.mimeData().hasFormat(PL_MIME) or ev.mimeData().hasUrls():
             ev.acceptProposedAction()
 
     def dragMoveEvent(self, ev):
+        md = ev.mimeData()
+        if md.hasFormat(PL_MIME):
+            ev.acceptProposedAction()
+            super().dragMoveEvent(ev)       # dibuja la línea de inserción
+            ev.acceptProposedAction()
+            return
         it = self.itemAt(ev.position().toPoint())
-        if ev.mimeData().hasUrls() and it is not None:
+        if md.hasUrls() and it is not None:
             self.setCurrentItem(it)
             ev.acceptProposedAction()
         else:
             ev.ignore()
 
     def dropEvent(self, ev):
+        md = ev.mimeData()
+        if md.hasFormat(PL_MIME):
+            pid = bytes(md.data(PL_MIME)).decode("utf-8")
+            self.playlist_moved.emit(pid, self._drop_index(ev))
+            ev.setDropAction(Qt.CopyAction)   # el orden lo aplica la biblioteca, no Qt
+            ev.accept()
+            return
         it = self.itemAt(ev.position().toPoint())
         if it is not None:
             self.files_dropped.emit(it.data(PL_ROLE), _paths_from(ev.mimeData()))
@@ -162,27 +205,29 @@ class PlaylistsTab(QWidget):
         title.setProperty("class", "title")
         ll.addWidget(title)
         row = QHBoxLayout()
-        self.new_btn = self._btn("＋ Nueva", "Crear una playlist nueva", self.new_playlist)
+        self.new_btn = self._btn(" Nueva", "Crear una playlist nueva", self.new_playlist, icon_name="plus")
         row.addWidget(self.new_btn)
-        row.addWidget(self._btn("✎", "Renombrar", self.rename_playlist, 36))
-        row.addWidget(self._btn("⧉", "Duplicar", self.duplicate_playlist, 36))
-        row.addWidget(self._btn("\U0001F5D1", "Eliminar (no borra los archivos de música)", self.delete_playlist, 36))
+        row.addWidget(self._btn("", "Renombrar", self.rename_playlist, 42, "edit"))
+        row.addWidget(self._btn("", "Duplicar", self.duplicate_playlist, 42, "duplicate"))
+        row.addWidget(self._btn("", "Eliminar (no borra los archivos de música)", self.delete_playlist, 42, "trash"))
         ll.addLayout(row)
         self.lists = _PlaylistList()
         self.lists.currentItemChanged.connect(self._on_list_changed)
         self.lists.itemDoubleClicked.connect(lambda *_: self.rename_playlist())
         self.lists.files_dropped.connect(self._add_to)
+        self.lists.playlist_moved.connect(lambda pid, pos: self.store.move_playlist_to(pid, pos))
         self.lists.setContextMenuPolicy(Qt.CustomContextMenu)
         self.lists.customContextMenuRequested.connect(self._list_menu)
         self.lists.itemClicked.connect(lambda *_: self.set_focus(self.FOCUS_LISTS))
         ll.addWidget(self.lists, 1)
         io = QHBoxLayout()
-        io.addWidget(self._btn("▲", "Subir playlist", lambda: self._move_playlist(-1), 32))
-        io.addWidget(self._btn("▼", "Bajar playlist", lambda: self._move_playlist(1), 32))
+        io.addWidget(self._btn("", "Subir playlist (también puedes arrastrarla)", lambda: self._move_playlist(-1), 40, "up"))
+        io.addWidget(self._btn("", "Bajar playlist (también puedes arrastrarla)", lambda: self._move_playlist(1), 40, "down"))
         io.addWidget(self._btn("Importar…", "Importar una lista .m3u/.m3u8", self.import_m3u))
         io.addWidget(self._btn("Exportar…", "Exportar la playlist abierta a .m3u8", self.export_m3u))
         ll.addLayout(io)
-        hint = QLabel("Arrastra canciones o carpetas sobre una playlist para añadirlas.")
+        hint = QLabel("Arrastra una playlist para cambiar su orden. Suelta canciones o carpetas "
+                      "sobre una playlist para añadirlas.")
         hint.setWordWrap(True)
         hint.setProperty("class", "muted")
         ll.addWidget(hint)
@@ -195,10 +240,10 @@ class PlaylistsTab(QWidget):
         head = QHBoxLayout()
         self.pl_title = QLabel("Elige o crea una playlist")
         self.pl_title.setStyleSheet("font-size:18pt; font-weight:800;")
-        head.addWidget(self.pl_title)
+        head.addWidget(self.pl_title, 3)     # el nombre de la playlist tiene prioridad de espacio
         self.pl_info = QLabel("")
         self.pl_info.setProperty("class", "muted")
-        head.addWidget(self.pl_info, 1)
+        head.addWidget(self.pl_info, 2)
         self.saved_label = QLabel("✔ Guardado automático")
         self.saved_label.setProperty("class", "muted")
         head.addWidget(self.saved_label)
@@ -211,49 +256,10 @@ class PlaylistsTab(QWidget):
         head.addWidget(self.search)
         rl.addLayout(head)
 
-        # --- barra de reproducción
-        tb = QHBoxLayout()
-        self.play_btn = QPushButton("▶  Reproducir")
-        self.play_btn.setObjectName("bigPlay")
-        self.play_btn.setToolTip("Reproduce la playlist desde la canción seleccionada (o la primera)")
-        self.play_btn.clicked.connect(self.play_selected)
-        tb.addWidget(self.play_btn)
-        tb.addWidget(QLabel("en"))
-        self.deck_group = QButtonGroup(self)
-        self.deck_btns = []
-        for d in (0, 1):
-            b = QPushButton("Deck " + "AB"[d])
-            b.setCheckable(True)
-            b.setProperty("deck", str(d))
-            self.deck_group.addButton(b, d)
-            tb.addWidget(b)
-            self.deck_btns.append(b)
-        self.deck_group.idClicked.connect(self._set_deck)
-        tb.addSpacing(10)
-        tb.addWidget(self._btn("⏮", "Canción anterior", lambda: self.player.queue_step(self.deck, -1), 40))
-        tb.addWidget(self._btn("⏯", "Reproducir / pausar el deck", lambda: self.player.toggle_deck(self.deck), 40))
-        tb.addWidget(self._btn("⏭", "Canción siguiente", lambda: self.player.queue_step(self.deck, 1), 40))
-        tb.addStretch(1)
-        rl.addLayout(tb)
-        tb = QHBoxLayout()          # segunda fila: modos de reproducción
-        ap = self.player.autoplay
-        self.mode_btns = {}
-        self._all_mode_btns: list[tuple[str, QPushButton]] = []
-        for key, text, tip in (
-                ("continue", "⟳  Continuar", "Al terminar una canción, sigue la siguiente de la playlist"),
-                ("repeat", "\U0001F501  Repetir", "Al terminar la playlist, vuelve a empezar (bucle)"),
-                ("next_playlist", "⇥  Siguiente lista", "Al terminar la playlist, sigue con la siguiente"),
-                ("shuffle", "\U0001F500  Aleatorio", "Orden aleatorio, sin repetir canciones")):
-            b = QPushButton(text)
-            b.setCheckable(True)
-            b.setToolTip(tip)
-            b.setChecked(ap.mode(key))
-            b.toggled.connect(lambda on, k=key: self._set_mode(k, on))
-            tb.addWidget(b)
-            self.mode_btns[key] = b
-            self._all_mode_btns.append((key, b))
-        tb.addStretch(1)
-        rl.addLayout(tb)
+        # --- controles de reproducción PROPIOS del panel central
+        self._mode_btns: dict[str, dict[str, QPushButton]] = {}
+        self._deck_btns: dict[str, list[QPushButton]] = {}
+        self._build_transport("playlist", rl)
 
         self.now_label = QLabel("")
         self.now_label.setStyleSheet("color:#9ad8ff;")
@@ -273,8 +279,8 @@ class PlaylistsTab(QWidget):
         bb = QHBoxLayout()
         bb.addWidget(self._btn("＋ Canciones…", "Añadir archivos de audio a la playlist", self.add_files))
         bb.addWidget(self._btn("＋ Carpeta…", "Añadir todas las canciones de una carpeta", self.add_folder))
-        bb.addWidget(self._btn("▲", "Subir canción", lambda: self._move_track(-1), 36))
-        bb.addWidget(self._btn("▼", "Bajar canción", lambda: self._move_track(1), 36))
+        bb.addWidget(self._btn("", "Subir canción (también puedes arrastrarla)", lambda: self._move_track(-1), 40, "up"))
+        bb.addWidget(self._btn("", "Bajar canción (también puedes arrastrarla)", lambda: self._move_track(1), 40, "down"))
         bb.addWidget(self._btn("Quitar", "Quitar las canciones seleccionadas de la playlist", self.remove_selected))
         sort_btn = QPushButton("Ordenar ▾")
         sm = QMenu(sort_btn)
@@ -302,40 +308,151 @@ class PlaylistsTab(QWidget):
                                                    self.saved_label.setStyleSheet("")))
         store.subscribe(self._on_store_changed)
         player.now_playing_changed.connect(lambda *_: self._refresh_now_playing())
-        self.deck_btns[self.deck].setChecked(True)
         self.reload_lists()
         if self.lists.count():
             self.lists.setCurrentRow(0)
         self.set_focus(self.FOCUS_LISTS)
 
     # ------------------------------------------------------------------ utilidades
-    def _btn(self, text, tip, fn, width=None) -> QPushButton:
+    def _btn(self, text, tip, fn, width=None, icon_name: str = "") -> QPushButton:
         b = QPushButton(text)
         b.setToolTip(tip)
         b.clicked.connect(fn)
+        if icon_name:
+            b.setIcon(icon(icon_name))
+            b.setIconSize(QSize(20, 20))
         if width:
             b.setFixedWidth(width)
         return b
 
+    # ------------------------------------------------------------------ controles por panel
+    def _build_transport(self, group: str, parent_layout) -> None:
+        """Botones de reproducción de UN panel (central o Mix). Solo controlan lo que
+        suena desde ese panel; nunca la música del otro."""
+        is_mix = group == "mix"
+        name = "el Mix" if is_mix else "esta playlist"
+        row1 = QHBoxLayout()
+        play = QPushButton("\u25B6  Reproducir")
+        play.setObjectName("bigPlay")
+        play.setToolTip(f"Reproduce {name} desde la canción seleccionada en este panel (o desde la primera)")
+        play.clicked.connect(self.play_mix_selected if is_mix else self.play_selected)
+        row1.addWidget(play)
+        row1.addWidget(QLabel("en"))
+        grp = QButtonGroup(self)
+        btns = []
+        for d in (0, 1):
+            b = QPushButton("Deck " + "AB"[d])
+            b.setCheckable(True)
+            b.setProperty("deck", str(d))
+            b.setToolTip(f"Deck donde suena {name}")
+            grp.addButton(b, d)
+            row1.addWidget(b)
+            btns.append(b)
+        grp.idClicked.connect(lambda d, g=group: self._set_deck(g, d))
+        btns[self._deck_of(group)].setChecked(True)
+        self._deck_btns[group] = btns
+        transport = QHBoxLayout()
+        for icon_name, tip, action in (("prev", "Canción anterior", "prev"),
+                                       ("playpause", "Pausar / reanudar", "toggle"),
+                                       ("next", "Canción siguiente", "next")):
+            b = QPushButton()
+            b.setIcon(icon(icon_name))
+            b.setIconSize(QSize(24, 24))
+            b.setFixedSize(52, 36)
+            b.setToolTip(f"{tip} ({name})")
+            b.clicked.connect(lambda *_, g=group, a=action: self._transport(g, a))
+            transport.addWidget(b)
+        if is_mix:
+            row1.addStretch(1)
+            parent_layout.addLayout(row1)
+            transport.addStretch(1)
+            parent_layout.addLayout(transport)
+        else:
+            row1.addSpacing(10)
+            row1.addLayout(transport)
+            row1.addStretch(1)
+            parent_layout.addLayout(row1)
+        modes = QHBoxLayout()
+        ap = self.player.autoplay
+        self._mode_btns[group] = {}
+        options = [("repeat_one", "Bucle canción", "loop_song", "La canción que suena se repite una y otra vez"),
+                   ("repeat", "Bucle lista", "loop_list",
+                    f"Al terminar la última canción, {name} vuelve a empezar desde la primera")]
+        if not is_mix:
+            options.append(("system", "Bucle sistema", "loop_system",
+                            "Al terminar la playlist sigue con la primera canción de la siguiente; "
+                            "tras la última playlist vuelve a la primera"))
+        for key, text, icon_name, tip in options:
+            b = QPushButton(" " + text)
+            b.setIcon(icon(icon_name))
+            b.setIconSize(QSize(22, 22))
+            b.setCheckable(True)
+            b.setChecked(ap.mode(key, group))
+            b.setToolTip(tip + ".\nSin ningún bucle activado, la lista suena en orden y se detiene al final.")
+            b.toggled.connect(lambda on, g=group, k=key: self._set_mode(g, k, on))
+            modes.addWidget(b)
+            self._mode_btns[group][key] = b
+        modes.addStretch(1)
+        parent_layout.addLayout(modes)
+
+    def _deck_of(self, group: str) -> int:
+        return int(self.player.autoplay.cfg.get("mix_deck" if group == "mix" else "deck", 0))
+
     @property
     def deck(self) -> int:
-        return int(self.player.autoplay.modes.get("deck", 0))
+        return self._deck_of("playlist")
 
-    def _set_deck(self, d: int) -> None:
-        self.player.autoplay.modes["deck"] = d
+    @property
+    def mix_deck(self) -> int:
+        return self._deck_of("mix")
+
+    def _set_deck(self, group: str, d: int) -> None:
+        self.player.autoplay.cfg["mix_deck" if group == "mix" else "deck"] = d
         self.player.settings.save()
 
-    def _set_mode(self, key: str, on: bool) -> None:
+    def _set_mode(self, group: str, key: str, on: bool) -> None:
         ap = self.player.autoplay
-        ap.set_mode(key, on)
-        for k, b in self._all_mode_btns:   # mismos modos en playlists y Mix; repetir/siguiente se excluyen
+        ap.set_mode(group, key, on)
+        for k, b in self._mode_btns[group].items():     # los bucles son excluyentes
             b.blockSignals(True)
-            b.setChecked(ap.mode(k))
+            b.setChecked(ap.mode(k, group))
             b.blockSignals(False)
         self.player.settings.save()
-        names = {"continue": "Continuar", "repeat": "Repetir lista", "next_playlist": "Siguiente playlist",
-                 "shuffle": "Aleatorio"}
-        self.status_message.emit(f"{names[key]}: {'activado' if on else 'desactivado'}")
+        names = {"repeat_one": "Bucle canción", "repeat": "Bucle lista", "system": "Bucle sistema"}
+        where = "Mix" if group == "mix" else "playlists"
+        active = ap.active_mode(group)
+        if active:
+            self.status_message.emit(f"{names[active]} activado ({where}).")
+        else:
+            self.status_message.emit(f"Sin bucle ({where}): la lista suena en orden y se detiene al final.")
+        self._refresh_now_playing()
+
+    def _panel_deck(self, group: str) -> Optional[int]:
+        """Deck que está sonando música de este panel (o None)."""
+        ap, decks = self.player.autoplay, self.player.engine.decks
+        cands = []
+        for d in (0, 1):
+            c = ap.current(d)
+            if c and group_of(c.playlist_id) == group and decks[d].loaded and decks[d].path == c.path:
+                cands.append(d)
+        if not cands:
+            return None
+        playing = [d for d in cands if decks[d].playing]
+        return (playing or cands)[0]
+
+    def _transport(self, group: str, action: str) -> None:
+        d = self._panel_deck(group)
+        if action == "toggle":
+            if d is None:          # nada de este panel está sonando: empezar a reproducirlo
+                (self.play_mix_selected if group == "mix" else self.play_selected)()
+            else:
+                self.player.toggle_deck(d)
+            return
+        if d is None:
+            what = "El Mix" if group == "mix" else "Esta playlist"
+            self.status_message.emit(f"{what} no está sonando: pulsa \u25B6 Reproducir.")
+            return
+        self.player.queue_step(d, -1 if action == "prev" else 1)
 
     def _on_store_changed(self, kind: str) -> None:
         self.saved_label.setText("✔ Guardado")
@@ -521,7 +638,7 @@ class PlaylistsTab(QWidget):
                 pl = self.store.get(c.playlist_id)
                 if not pl:
                     continue
-                nxt = self.player.autoplay.peek(d) if self.player.autoplay.mode("continue") else None
+                nxt = None if self.player.autoplay.mode_for("repeat_one", c.playlist_id) else self.player.autoplay.peek(d)
                 info = track_info(c.path)
                 line = f"Deck {'AB'[d]} ▸ {pl.name} ({c.index + 1}/{len(pl.tracks)}): {info.title}"
                 if nxt:
@@ -717,26 +834,7 @@ class PlaylistsTab(QWidget):
         sub.setProperty("class", "muted")
         ml.addWidget(sub)
 
-        tb = QHBoxLayout()
-        play = QPushButton("\u25B6  Reproducir")
-        play.setObjectName("bigPlay")
-        play.setToolTip("Reproduce el Mix en el deck elegido (desde la canción seleccionada o la primera)")
-        play.clicked.connect(self.play_mix_selected)
-        tb.addWidget(play)
-        ap = self.player.autoplay
-        for key, text, tip in (("continue", "\u27F3", "Continuar: al terminar una canción sigue la siguiente"),
-                               ("repeat", "\U0001F501", "Repetir: el Mix suena en bucle"),
-                               ("shuffle", "\U0001F500", "Aleatorio")):
-            b = QPushButton(text)
-            b.setCheckable(True)
-            b.setToolTip(tip + " (los mismos modos que las playlists)")
-            b.setFixedWidth(44)
-            b.setChecked(ap.mode(key))
-            b.toggled.connect(lambda on, k=key: self._set_mode(k, on))
-            tb.addWidget(b)
-            self._all_mode_btns.append((key, b))
-        tb.addStretch(1)
-        ml.addLayout(tb)
+        self._build_transport("mix", ml)
 
         self.mix_table = _TrackTable()
         self.mix_table.setColumnHidden(COL_ARTIST, True)
@@ -756,8 +854,8 @@ class PlaylistsTab(QWidget):
         ml.addWidget(self.mix_empty)
 
         bb = QHBoxLayout()
-        bb.addWidget(self._btn("\u25B2", "Subir", lambda: self._mix_step(-1), 34))
-        bb.addWidget(self._btn("\u25BC", "Bajar", lambda: self._mix_step(1), 34))
+        bb.addWidget(self._btn("", "Subir (también puedes arrastrarla)", lambda: self._mix_step(-1), 40, "up"))
+        bb.addWidget(self._btn("", "Bajar (también puedes arrastrarla)", lambda: self._mix_step(1), 40, "down"))
         bb.addWidget(self._btn("Quitar", "Quitar las canciones seleccionadas del Mix", self._mix_remove))
         bb.addWidget(self._btn("Vaciar", "Quitar todo del Mix", self._mix_clear))
         bb.addStretch(1)
@@ -765,9 +863,9 @@ class PlaylistsTab(QWidget):
         bb = QHBoxLayout()          # segunda fila
         bb.addWidget(self._btn("Mezclar", "Ordenar el Mix al azar", lambda: self.store.sort(MIX_ID, "aleatorio")))
         bb.addStretch(1)
-        bb.addWidget(self._btn("\U0001F4BE Guardar\u2026",
+        bb.addWidget(self._btn(" Guardar\u2026",
                                "Si te gustó la secuencia, guárdala como una playlist permanente",
-                               self._mix_save))
+                               self._mix_save, icon_name="save"))
         ml.addLayout(bb)
         self._fill_mix()
         return box
@@ -785,7 +883,7 @@ class PlaylistsTab(QWidget):
 
     def play_mix_row(self, row: int) -> None:
         if 0 <= row < len(self.store.mix.tracks):
-            self.player.play_playlist(self.deck, MIX_ID, row)
+            self.player.play_playlist(self.mix_deck, MIX_ID, row)
 
     def play_mix_selected(self) -> None:
         if not self.store.mix.tracks:

@@ -191,16 +191,26 @@ class WasapiLoopbackBackend(CaptureBackend):
     def _start_locked(self) -> None:
         idx = self._find_render_device()
         if idx is not None:
-            try:
-                info = self._pa.get_device_info_by_index(idx)
-                self._ka_channels = max(1, min(2, int(info["maxOutputChannels"])))
-                self._keepalive = self._pa.open(
-                    format=pyaudio.paFloat32, channels=self._ka_channels,
-                    rate=int(info["defaultSampleRate"]), output=True, output_device_index=idx,
-                    frames_per_buffer=self.BLOCK, stream_callback=self._keepalive_cb)
-            except Exception as exc:
-                print("[captura] keep-alive no disponible:", exc)
-                self._keepalive = None
+            info = self._pa.get_device_info_by_index(idx)
+            max_out = max(1, int(info["maxOutputChannels"]))
+            # WASAPI exige el número de canales del dispositivo (p. ej. 2, 4, 6 u 8):
+            # se prueba primero el suyo y luego los más comunes.
+            last_exc = None
+            for ch in dict.fromkeys([max_out, 2, 8, 6, 4, 1]):
+                if ch > max_out:
+                    continue
+                try:
+                    self._ka_channels = ch
+                    self._keepalive = self._pa.open(
+                        format=pyaudio.paFloat32, channels=ch,
+                        rate=int(info["defaultSampleRate"]), output=True, output_device_index=idx,
+                        frames_per_buffer=self.BLOCK, stream_callback=self._keepalive_cb)
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    self._keepalive = None
+            if self._keepalive is None:
+                print("[captura] keep-alive no disponible:", last_exc)
         self._last_t = None
         self._stream = self._pa.open(
             format=pyaudio.paFloat32, channels=self.in_channels, rate=self.sample_rate,

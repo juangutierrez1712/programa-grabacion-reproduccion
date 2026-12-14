@@ -10,8 +10,9 @@ Tres pestañas:
    crossfader), waveform grande con zoom y **audio scrubbing**, explorador de archivos a todo el alto,
    salida de audio seleccionable (incluida la tarjeta del controlador, par de canales 1-2/3-4).
 3. **Playlists**: listas guardadas automáticamente (solo rutas + cues, como Serato/rekordbox),
-   reproducción continua / repetir / siguiente playlist / aleatorio con precarga, menú ⋮ por canción,
-   y el panel **Mix** (lista temporal en memoria, no se guarda).
+   cada panel (central y Mix) con controles propios; por defecto suena en orden y se detiene; bucles
+   canción / lista / sistema (autoplay.py, por grupo "playlist" y "mix"); precarga; menú ⋮; reordenar
+   arrastrando; y el panel **Mix** (lista temporal en memoria, no se guarda).
 
 Controlador: **Pioneer DDJ-400 / DDJ-FLX4** por MIDI (mido + python-rtmidi), con LEDs, perilla BROWSE
 (navega la pestaña visible), LOAD, pads HOT CUE, jog, faders. Mapeo en JSON + MIDI Learn.
@@ -50,6 +51,11 @@ salida por la tarjeta del DDJ, MIDI/LEDs reales y metadatos de Spotify/navegador
 * Textos largos (títulos, rutas, dispositivos) deben usar `shrinkable()` (theme.py) y las pestañas
   van dentro de QScrollArea, para que la ventana nunca sea más ancha que la pantalla.
 * Comprobar el tamaño mínimo de la ventana tras agregar barras de botones (objetivo: cabe en 1366×728).
+* Íconos: usar `ui/icons.py` (dibujados, alto contraste), no emojis (en Windows salen azules y pequeños).
+* Diálogos de archivo de Qt (AA_DontUseNativeDialogs): el nativo de Windows carga extensiones del
+  Explorador dentro del programa. No consultar dispositivos de audio mientras hay un diálogo abierto.
+* Grabaciones: cada sesión escribe `sesion-*.f32` + `.json` con sus canciones; al arrancar
+  `find_recoverable_sessions()` ofrece recuperar lo no guardado.
 
 ## Estado
-Versión 0.4.1. Si el programa se cierra de golpe, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.
+Versión 0.5.0. Si el programa se cierra de golpe, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.

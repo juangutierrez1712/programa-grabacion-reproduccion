@@ -42,8 +42,7 @@ class PlayerTab(QWidget):
         self.loader = _Loader()
         self.loader.done.connect(self._on_loaded)
         self.loader.preloaded.connect(self._on_preloaded)
-        self.autoplay = AutoPlay(self.store, settings.data.setdefault("playlists", {
-            "deck": 0, "continue": True, "repeat": False, "next_playlist": False, "shuffle": False}))
+        self.autoplay = AutoPlay(self.store, settings.data.setdefault("playlists", {}))
         self._play_after = [False, False]
         self._queue_done = [False, False]
         self._preload: dict[int, dict] = {}
@@ -400,16 +399,21 @@ class PlayerTab(QWidget):
     def _queue_tick(self, i: int, dk) -> None:
         """Reproducción continua: detectar el final y pasar a la siguiente."""
         c = self.autoplay.current(i)
-        if not c or not self.autoplay.mode("continue") or not dk.loaded or dk.path != c.path:
+        if not c or not dk.loaded or dk.path != c.path:
             return
+        repeat_one = self.autoplay.mode_for("repeat_one", c.playlist_id)
         if dk.ended and not self._loading[i] and not self._queue_done[i]:
+            if repeat_one:                 # bucle canción: la misma vuelve a empezar
+                dk.seek(0.0)
+                dk.play()
+                return
             nxt = self.autoplay.advance(i)
             if nxt:
                 self.load_track(i, nxt[0], play=True, force=True, queue="keep")
             else:
                 self._queue_done[i] = True
                 self.status_message.emit(f"Deck {'AB'[i]}: terminó la playlist.")
-        elif dk.playing and dk.duration_s - dk.position_s < 25:
+        elif dk.playing and not repeat_one and dk.duration_s - dk.position_s < 25:
             self._maybe_preload(i)
 
     def _save_cues(self, deck: int) -> None:
@@ -611,8 +615,10 @@ class PlayerTab(QWidget):
             dw.refresh(self._blink)
             c = self.autoplay.current(i)
             pl = self.store.get(c.playlist_id) if c and dk.loaded and dk.path == c.path else None
-            dw.set_queue_text(f"\u266B {pl.name} \u00B7 {c.index + 1}/{len(pl.tracks)}"
-                              + ("  \u27F3" if self.autoplay.mode("continue") else "") if pl else "")
+            mode = {"repeat_one": "  \u00B7 bucle canción", "repeat": "  \u00B7 bucle lista",
+                    "system": "  \u00B7 bucle sistema"}.get(
+                self.autoplay.active_mode("mix" if c and c.playlist_id == "__mix__" else "playlist"), "") if pl else ""
+            dw.set_queue_text(f"\u266B {pl.name} \u00B7 {c.index + 1}/{len(pl.tracks)}{mode}" if pl else "")
             # guardado automático: si cambió el CUE o algún HOT CUE, guardarlo ya
             if dk.loaded and self._blink_count == 0:
                 state = (dk.path, round(dk.cue_point / dk.sr, 3), tuple(dk.hotcues))

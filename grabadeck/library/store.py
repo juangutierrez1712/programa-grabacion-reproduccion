@@ -306,6 +306,19 @@ class LibraryStore:
         self.save()
         return copy
 
+    def move_playlist_to(self, playlist_id: str, index: int) -> None:
+        """Coloca la playlist antes de la posición ``index`` (arrastrar y soltar)."""
+        pl = self.get(playlist_id)
+        if not pl or pl is self.mix:
+            return
+        i = self.playlists.index(pl)
+        if index > i:
+            index -= 1
+        index = max(0, min(index, len(self.playlists) - 1))
+        if index != i:
+            self.playlists.insert(index, self.playlists.pop(i))
+            self.save()
+
     def move_playlist(self, playlist_id: str, step: int) -> None:
         pl = self.get(playlist_id)
         if not pl:

@@ -38,6 +38,10 @@ def main() -> int:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GrabaDeck.App")
         except Exception:
             pass
+    # Diálogos de archivo de Qt (con el tema oscuro) en vez de los nativos de Windows: el
+    # nativo carga extensiones del Explorador (OneDrive, antivirus, compresores…) dentro del
+    # programa y alguna puede cerrarlo de golpe.
+    QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")

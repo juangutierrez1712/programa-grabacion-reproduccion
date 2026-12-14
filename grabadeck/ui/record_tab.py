@@ -25,7 +25,8 @@ from .widgets import ScaledLevelMeter
 
 REASONS = {"silencio": "Silencio al final", "silencio largo": "Silencio muy largo", "metadatos": "Cambio de pista",
            "caida": "Transición corta", "fragmento": "Fragmento corto", "manual": "Detenido a mano",
-           "sin_audio": "Sin canción detectada", "desconectado": "Dispositivo desconectado"}
+           "sin_audio": "Sin canción detectada", "desconectado": "Dispositivo desconectado",
+           "recuperada": "Recuperada tras un cierre"}
 
 
 class _ExportSignals(QObject):
@@ -298,6 +299,7 @@ class RecordTab(QWidget):
         self.gain_spin.setValue(float(self.rs.get("gain_db", 0.0)))
         self._set_gain(self.gain_spin.value())
         self._fill_devices()
+        QTimer.singleShot(900, self.recover_sessions)
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -325,6 +327,11 @@ class RecordTab(QWidget):
     def _request_devices(self, force: bool = False) -> None:
         """Consulta los dispositivos en segundo plano (no congela la interfaz)."""
         if self._listing or self.recorder.recording or self.recorder.monitoring:
+            return
+        from PySide6.QtWidgets import QApplication
+        # nunca mientras haya un diálogo o menú abierto (p. ej. «Guardar como»)
+        if not force and (QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None
+                          or not self.isVisible()):
             return
         self._listing = True
         if force:
@@ -596,8 +603,15 @@ class RecordTab(QWidget):
         self.lbl_detail.setStyleSheet("")
         self.lbl_detail.setText(" · ".join(parts))
 
+    def _persist(self, session=None) -> None:
+        """Anota en disco las grabaciones de la(s) sesión(es) para poder recuperarlas."""
+        sessions = [session] if session else {s.session.raw_path: s.session for s in self.segments}.values()
+        for ses in sessions:
+            ses.write_meta(self.segments, recording=self.recorder.recording and ses is self.recorder.session)
+
     def _on_segment(self, seg: Segment) -> None:
         self.segments.append(seg)
+        self._persist(seg.session)
         self._add_row(seg)
         self._update_save_button()
         if seg.reason == "sin_audio":
@@ -746,6 +760,7 @@ class RecordTab(QWidget):
             QMessageBox.critical(self, "Error al exportar", error)
             return
         seg.exported.append(path)
+        self._persist(seg.session)
         r = self._row_of(seg)
         if r >= 0:
             self.table.item(r, 0).setText(seg.display_name() + "  ✔")
@@ -788,7 +803,39 @@ class RecordTab(QWidget):
         if r >= 0:
             self.table.removeRow(r)
         self.segments = [s for s in self.segments if s.id != seg.id]
+        seg.session.write_meta(self.segments)
         self._update_save_button()
+
+    def recover_sessions(self) -> None:
+        """Si el programa se cerró de golpe, ofrece recuperar las grabaciones sin guardar."""
+        from ..recording.recorder import find_recoverable_sessions
+        try:
+            found = find_recoverable_sessions({s.raw_path for s in self.recorder.sessions})
+        except Exception as exc:
+            print("[recuperación]", exc)
+            return
+        if not found:
+            return
+        n = sum(len(segs) for _, segs in found)
+        ans = QMessageBox.question(
+            self, "Recuperar grabaciones",
+            f"El programa se cerró la vez anterior sin que se guardaran {n} grabación(es).\n\n"
+            "¿Quieres recuperarlas? Aparecerán en «Canciones grabadas» para guardarlas como WAV o MP3.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        for session, segs in found:
+            if ans != QMessageBox.Yes:
+                session.delete()
+                continue
+            self.recorder.sessions.append(session)    # se limpiará al cerrar normalmente
+            for g in segs:
+                seg = Segment(session, int(g["start"]), int(g["end"]), g.get("title", ""), g.get("artist", ""),
+                              "recuperada", bool(g.get("fragment", False)))
+                self.segments.append(seg)
+                self._add_row(seg)
+            self._persist(session)
+        if ans == QMessageBox.Yes:
+            self._update_save_button()
+            self.status_message.emit(f"{n} grabación(es) recuperada(s). Guárdalas con «GUARDAR COMO…».")
 
     def unsaved_count(self) -> int:
         return sum(1 for s in self.segments if not s.exported and not s.fragment)

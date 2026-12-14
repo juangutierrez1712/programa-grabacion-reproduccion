@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import queue
 import threading
 import time
@@ -41,6 +42,30 @@ class Session:
         out = np.array(mm[start * self.channels:end * self.channels]).reshape(-1, self.channels)
         del mm
         return out
+
+    @property
+    def meta_path(self) -> Path:
+        return self.raw_path.with_suffix(".json")
+
+    def total_frames(self) -> int:
+        try:
+            return self.raw_path.stat().st_size // (4 * self.channels)
+        except OSError:
+            return 0
+
+    def write_meta(self, segments: list, recording: bool = False) -> None:
+        """Anota en disco las canciones de esta sesión (para recuperarlas si el programa
+        se cierra de golpe). Escritura atómica: nunca queda un archivo a medias."""
+        data = {"sample_rate": self.sample_rate, "channels": self.channels, "recording": recording,
+                "segments": [{"start": g.start, "end": g.end, "title": g.title, "artist": g.artist,
+                              "reason": g.reason, "fragment": g.fragment, "exported": list(g.exported)}
+                             for g in segments if g.session is self]}
+        tmp = self.meta_path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self.meta_path)
+        except OSError as exc:
+            print("[sesión] no se pudo anotar la sesión:", exc)
 
     def delete(self) -> None:
         for p in (self.raw_path, self.raw_path.with_suffix(".json")):
@@ -120,8 +145,7 @@ class Recorder(QObject):
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         raw = sessions_dir() / f"sesion-{stamp}.f32"
         self.session = Session(raw, backend.sample_rate, backend.channels)
-        raw.with_suffix(".json").write_text(json.dumps(
-            {"sample_rate": backend.sample_rate, "channels": backend.channels}), encoding="utf-8")
+        self.session.write_meta([], recording=True)
         self.sessions.append(self.session)
         self.current = None
         self.total = 0
@@ -344,3 +368,30 @@ class Recorder(QObject):
         for s in self.sessions:
             s.delete()
         self.sessions.clear()
+
+
+def find_recoverable_sessions(skip: set) -> list[tuple[Session, list[dict]]]:
+    """Sesiones que quedaron en disco con grabaciones sin guardar (cierre inesperado).
+    Devuelve (sesión, segmentos por recuperar)."""
+    found = []
+    for meta in sorted(sessions_dir().glob("sesion-*.json")):
+        raw = meta.with_suffix(".f32")
+        if raw in skip or not raw.exists():
+            continue
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+            session = Session(raw, int(data["sample_rate"]), int(data["channels"]))
+        except (OSError, ValueError, KeyError):
+            continue
+        segs = [g for g in data.get("segments", []) if not g.get("exported") and g["end"] > g["start"]]
+        total = session.total_frames()
+        last_end = max([g["end"] for g in data.get("segments", [])] or [0])
+        # lo grabado después de la última canción cerrada (el programa se cerró grabando)
+        if total - last_end > session.sample_rate * 2:
+            segs.append({"start": last_end, "end": total, "title": "", "artist": "",
+                         "reason": "recuperada", "fragment": False, "exported": []})
+        if segs:
+            found.append((session, segs))
+        else:
+            session.delete()          # todo estaba guardado: limpiar
+    return found

@@ -1,22 +1,32 @@
-"""Reproducción continua de playlists (cola por deck).
+"""Reproducción continua de playlists y del Mix (cola por deck).
 
-Modos (se guardan en la configuración, sección "playlists"):
-  * continue       : al terminar una canción, cargar y reproducir la siguiente.
-  * repeat         : al terminar la lista, volver a empezarla (bucle).
-  * next_playlist  : al terminar la lista, seguir con la siguiente playlist.
-  * shuffle        : orden aleatorio (sin repetir hasta agotar la lista).
+Comportamiento por defecto (ningún bucle activado): la lista suena en orden, de
+arriba hacia abajo, y al terminar la última canción se DETIENE.
 
-``repeat`` y ``next_playlist`` son excluyentes. Las pistas cuyo archivo ya no
-existe se saltan automáticamente.
+Modos, independientes para el panel central (grupo "playlist") y el Mix (grupo "mix"),
+excluyentes entre sí:
+  * repeat_one : bucle canción — la canción que suena se repite.
+  * repeat     : bucle lista   — al terminar la última canción vuelve a la primera.
+  * system     : bucle sistema — al terminar la lista sigue con la primera canción de la
+                 siguiente playlist; tras la última playlist vuelve a la primera.
+                 (Solo playlists: el Mix es una única lista.)
+
+Las canciones cuyo archivo ya no existe se saltan.
 """
 from __future__ import annotations
 
-import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from ..library.store import LibraryStore
+from ..library.store import MIX_ID, LibraryStore
+
+MODES = ("repeat_one", "repeat", "system")
+GROUP_MODES = {"playlist": MODES, "mix": ("repeat_one", "repeat")}
+
+
+def group_of(playlist_id: str) -> str:
+    return "mix" if playlist_id == MIX_ID else "playlist"
 
 
 @dataclass
@@ -24,29 +34,40 @@ class QueueContext:
     playlist_id: str
     index: int
     path: str
-    played: set = field(default_factory=set)   # para el modo aleatorio
     peeked: Optional[tuple[str, int]] = None   # siguiente ya calculada (para precargar)
 
 
 class AutoPlay:
-    def __init__(self, store: LibraryStore, modes: dict, exists: Callable[[str], bool] = None):
+    def __init__(self, store: LibraryStore, settings_section: dict, exists: Callable[[str], bool] = None):
         self.store = store
-        self.modes = modes
+        self.cfg = settings_section
+        for g in GROUP_MODES:
+            modes = self.cfg.setdefault(g, {})
+            if not isinstance(modes, dict):
+                modes = self.cfg[g] = {}
+            for m in GROUP_MODES[g]:
+                modes.setdefault(m, False)
         self.exists = exists or (lambda p: Path(p).exists())
         self.ctx: dict[int, QueueContext] = {}
 
     # ------------------------------------------------------------------ modos
-    def mode(self, name: str) -> bool:
-        return bool(self.modes.get(name, False))
+    def mode(self, name: str, group: str = "playlist") -> bool:
+        return bool(self.cfg.get(group, {}).get(name, False))
 
-    def set_mode(self, name: str, value: bool) -> None:
-        self.modes[name] = bool(value)
-        if name == "repeat" and value:
-            self.modes["next_playlist"] = False
-        if name == "next_playlist" and value:
-            self.modes["repeat"] = False
+    def mode_for(self, name: str, playlist_id: str) -> bool:
+        return self.mode(name, group_of(playlist_id))
+
+    def set_mode(self, group: str, name: str, value: bool) -> None:
+        modes = self.cfg.setdefault(group, {})
+        if value:                      # los bucles son excluyentes
+            for m in GROUP_MODES[group]:
+                modes[m] = False
+        modes[name] = bool(value)
         for c in self.ctx.values():
-            c.peeked = None   # la siguiente puede cambiar
+            c.peeked = None            # la siguiente canción puede cambiar
+
+    def active_mode(self, group: str) -> str:
+        return next((m for m in GROUP_MODES[group] if self.mode(m, group)), "")
 
     # ------------------------------------------------------------------ contexto
     def start(self, deck: int, playlist_id: str, index: int) -> Optional[str]:
@@ -55,7 +76,7 @@ class AutoPlay:
             self.ctx.pop(deck, None)
             return None
         path = pl.tracks[index]
-        self.ctx[deck] = QueueContext(playlist_id, index, path, {index})
+        self.ctx[deck] = QueueContext(playlist_id, index, path)
         return path
 
     def clear(self, deck: int) -> None:
@@ -85,11 +106,6 @@ class AutoPlay:
         if not pl:
             return None
         tracks = pl.tracks
-        if self.mode("shuffle") and step > 0:
-            options = [i for i, t in enumerate(tracks) if i not in c.played and self.exists(t)]
-            if options:
-                return c.playlist_id, random.choice(options)
-            return self._end_of_list(c, tracks)
         cur = self._current_index(c, tracks)
         i = self._first_playable(tracks, cur + step, step)
         if i is not None:
@@ -99,28 +115,22 @@ class AutoPlay:
         return self._end_of_list(c, tracks)
 
     def _end_of_list(self, c: QueueContext, tracks: list[str]) -> Optional[tuple[str, int]]:
-        if self.mode("repeat"):
-            c.played = set()
-            if self.mode("shuffle"):
-                options = [i for i, t in enumerate(tracks) if self.exists(t)]
-                return (c.playlist_id, random.choice(options)) if options else None
+        group = group_of(c.playlist_id)
+        if self.mode("repeat", group):                       # bucle lista
             i = self._first_playable(tracks, 0, 1)
             return (c.playlist_id, i) if i is not None else None
-        if self.mode("next_playlist"):
+        if group == "playlist" and self.mode("system", group):  # bucle sistema
             ids = [p.id for p in self.store.playlists]
             if c.playlist_id not in ids:
                 return None
-            for pid in ids[ids.index(c.playlist_id) + 1:]:
+            start = ids.index(c.playlist_id)
+            order = ids[start + 1:] + ids[:start + 1]       # las siguientes y, al final, vuelve a empezar
+            for pid in order:
                 pl = self.store.get(pid)
-                if self.mode("shuffle"):
-                    options = [i for i, t in enumerate(pl.tracks) if self.exists(t)]
-                    if options:
-                        return pid, random.choice(options)
-                else:
-                    i = self._first_playable(pl.tracks, 0, 1)
-                    if i is not None:
-                        return pid, i
-        return None
+                i = self._first_playable(pl.tracks, 0, 1)
+                if i is not None:
+                    return pid, i
+        return None                                          # por defecto: se detiene
 
     # ------------------------------------------------------------------ avanzar
     def peek(self, deck: int) -> Optional[str]:
@@ -151,8 +161,5 @@ class AutoPlay:
         pl = self.store.get(pid)
         if not pl or not (0 <= i < len(pl.tracks)):
             return None
-        if pid != c.playlist_id:
-            c.played = set()
         c.playlist_id, c.index, c.path = pid, i, pl.tracks[i]
-        c.played.add(i)
         return c.path, pid, i

@@ -37,7 +37,9 @@ DEFAULTS: dict[str, Any] = {
         "master_volume": 1.0,
     },
     "playlists": {                    # reproducción continua (pestaña Playlists)
-        "deck": 0, "continue": True, "repeat": False, "next_playlist": False, "shuffle": False,
+        "deck": 0, "mix_deck": 0,
+        "playlist": {"repeat_one": False, "repeat": False, "system": False},
+        "mix": {"repeat_one": False, "repeat": False},
     },
     "midi": {
         "port": "",                   # "" = autodetectar (DDJ / Pioneer)

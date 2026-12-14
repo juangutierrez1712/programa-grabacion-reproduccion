@@ -33,7 +33,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.4.1.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.5.0.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -89,6 +89,11 @@ distinto. Ideal para grabar una lista completa.
 **🧪 Probar con archivo…** (junto a «Canciones grabadas») simula la captura con un archivo (a 1x, 4x o 10x) para probar y ajustar
 la detección sin reproducir nada. Si en una grabación no se detecta ninguna canción, igual queda en la
 lista como «Sin canción detectada», para guardarla o descartarla.
+
+**Nada se pierde si el programa se cierra de golpe**: el audio se graba directamente al disco y cada
+canción detectada se anota al momento. Al volver a abrir el programa aparece «Recuperar grabaciones»
+con todo lo que no se había guardado (incluido lo que se estaba grabando en ese instante). Si ocurre
+un cierre inesperado, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.
 
 ### Calidad
 
@@ -148,23 +153,29 @@ bajo), **verde/amarillo = medios**, **azul = agudos**.
 
 ### Pestaña Playlists
 
-* **＋ Nueva, ✎ Renombrar, ⧉ Duplicar, 🗑 Eliminar** (no borra los archivos de música) y ▲▼ para
-  ordenar las playlists. Importar/Exportar **M3U**.
-* **▶ Reproducir** (en Deck A o B) desde la canción seleccionada; ⏮ ⏯ ⏭ para moverse en la cola.
-* Modos de reproducción:
-  * **⟳ Continuar**: al terminar una canción sigue la siguiente.
-  * **🔁 Repetir lista**: la playlist suena en bucle.
-  * **⇥ Siguiente playlist**: al terminar la lista sigue con la de abajo. Excluye a «Repetir lista».
-  * **🔀 Aleatorio**: orden aleatorio sin repetir.
+* **Nueva, Renombrar, Duplicar, Eliminar** (no borra los archivos de música). Para cambiar el orden
+  de las playlists, **arrástralas** arriba o abajo (o usa ▲▼). Importar/Exportar **M3U**.
+* Cada panel (la playlist del centro y el Mix) tiene **sus propios controles**, que solo manejan la
+  música de ese panel: **▶ Reproducir** (en Deck A o B), **⏮ anterior**, **⏯ pausar/reanudar** y
+  **⏭ siguiente**. Por ejemplo, ⏯ del centro nunca pausa el Mix, y Reproducir del centro siempre
+  reproduce la playlist del centro aunque hayas seleccionado algo en el Mix.
+* **Sin ningún bucle** (modo por defecto): la playlist suena en orden, de arriba hacia abajo (desde la
+  primera, o desde la canción en la que hagas doble clic), y al terminar la última **se detiene**.
+* Bucles (uno a la vez):
+  * **Bucle canción**: la canción que suena se repite.
+  * **Bucle lista**: al terminar la última canción vuelve a la primera.
+  * **Bucle sistema**: al terminar la playlist sigue con la primera canción de la siguiente playlist, y
+    así hasta la última; después vuelve a la primera playlist. Sigue el orden del panel izquierdo.
   La siguiente canción se **precarga** 25 s antes del final para que el cambio sea inmediato. Las
   canciones cuyo archivo no existe se saltan.
 * **⋮** al lado derecho de cada canción (también en Reproducción): *Añadir a playlist ▸* (marca ✔
   donde ya está), *Nueva playlist…*, *Quitar de esta playlist*, *Quitar de otra playlist ▸*,
   *Reproducir desde aquí*, *Cargar en deck A/B*, *Mostrar en la carpeta*.
-* Añadir canciones o carpetas (con botones o arrastrándolas), ▲▼ para reordenar, *Ordenar ▾* (título,
+* Añadir canciones o carpetas (con botones o arrastrándolas). Para reordenar, **arrastra** las canciones
+  arriba o abajo (o usa ▲▼). También: *Ordenar ▾* (título,
   artista, duración, archivo, invertir, mezclar), *Quitar duplicados*, búsqueda dentro de la lista y
   duración total.
-* Los decks muestran de qué playlist viene la canción (p. ej. «♫ Fiesta · 3/12 ⟳»).
+* Los decks muestran de qué playlist viene la canción y el bucle activo (p. ej. «♫ Fiesta · 3/12 · bucle lista»).
 
 ### Panel «Mix» (lista temporal)
 
@@ -173,10 +184,10 @@ espontánea con canciones de varias playlists, **sin crear una playlist nueva**.
 biblioteca (se vacía al cerrar la app).
 * Añadir: **⋮ → ➕ Añadir al Mix** (en Playlists y en Reproducción) o **arrastrando** canciones desde la
   playlist abierta, desde el Explorador de Windows o soltándolas en la posición exacta del Mix.
-* **▶ Reproducir Mix** con los mismos modos: ⟳ Continuar, 🔁 Repetir (bucle) y 🔀 Aleatorio
-  (son los mismos botones que los de las playlists, sincronizados).
+* Controles propios: **▶ Reproducir** (en su propio deck A o B), **⏮ ⏯ ⏭**, **Bucle canción** y
+  **Bucle lista** (independientes de los del centro). No tiene bucle sistema: el Mix es una sola lista.
 * Reordenar arrastrando dentro del Mix o con ▲▼; **Quitar**, **Mezclar**, **Vaciar**.
-* **💾 Guardar como playlist…** si la secuencia te gustó y la quieres conservar.
+* **Guardar…** lo convierte en una playlist permanente si la secuencia te gustó.
 * Las canciones del Mix (y de las playlists) también se pueden arrastrar a una playlist de la izquierda.
 
 ### Perilla BROWSE en las dos pestañas
