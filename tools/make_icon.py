@@ -107,6 +107,8 @@ def main() -> None:
     sizes = [16, 24, 32, 48, 64, 128, 256]
     images = {n: to_pil(draw(n)) for n in sizes}
     images[256].save(OUT / "icon.png")
+    for n in (16, 24, 32, 48, 64, 128):          # PNG por tamaño: Qt los usa para la barra de tareas
+        images[n].save(OUT / f"icon_{n}.png")
     to_pil(draw(512)).save(OUT / "logo.png")
     images[256].save(OUT / "icon.ico", sizes=[(n, n) for n in sizes],
                      append_images=[images[n] for n in sizes if n != 256])

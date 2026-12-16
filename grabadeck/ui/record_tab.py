@@ -21,6 +21,7 @@ from ..recording.exporter import export_audio, safe_filename, unique_path
 from ..recording.recorder import Recorder, Segment
 from ..settings import Settings
 from .theme import set_lit
+from ..devices import KIND_LABELS, device_kind, pretty
 from . import file_dialogs as fd
 from .widgets import ScaledLevelMeter
 
@@ -93,9 +94,7 @@ class RecordTab(QWidget):
         self.source_info.setProperty("class", "muted")
         left.addWidget(self.source_info)
         self.devices_listed.connect(self._on_devices_listed)
-        self._dev_timer = QTimer(self, interval=4000)
-        self._dev_timer.timeout.connect(self._request_devices)
-        self._dev_timer.start()
+        # la lista se actualiza sola con el vigilante de dispositivos (ver device_watcher.py)
 
         # ---- botones grandes
         btns = QHBoxLayout()
@@ -376,13 +375,12 @@ class RecordTab(QWidget):
         self.device.blockSignals(True)
         self.device.clear()
         self.device.addItem("\u27F3  Salida predeterminada de Windows" +
-                            (f"   (ahora: {default.output_name})" if default else ""), DEFAULT_SOURCE)
+                            (f"   (ahora: {pretty(default.output_name)})" if default else ""), DEFAULT_SOURCE)
         self.device.addItem("\U0001F517  La misma salida que Reproducción" +
-                            (f"   (ahora: {player_dev.output_name})" if player_dev else "   (no disponible)"),
+                            (f"   (ahora: {pretty(player_dev.output_name)})" if player_dev else "   (no disponible)"),
                             PLAYER_SOURCE)
         for d in devs:
-            tag = "\U0001F39B " if d.is_dj else ""
-            self.device.addItem(f"{tag}{d.output_name}  ·  {d.sample_rate} Hz · {d.channels} canales"
+            self.device.addItem(f"{pretty(d.output_name)}  ·  {d.sample_rate} Hz · {d.channels} canales"
                                 + ("  (predeterminada)" if d.is_default else ""), d.name)
         idx = self.device.findData(wanted)
         lost = idx < 0
@@ -395,7 +393,11 @@ class RecordTab(QWidget):
                 self.status_message.emit("La salida elegida para grabar ya no está conectada: "
                                          "se usará la salida predeterminada de Windows.")
             elif new:
-                self.status_message.emit(f"Nueva salida de audio detectada: {new[0].output_name}")
+                n = new[0].output_name
+                extra = ""
+                if (self.device.currentData() or DEFAULT_SOURCE) == DEFAULT_SOURCE and new[0].is_default:
+                    extra = " · las grabaciones tomarán lo que suene por ahí"
+                self.status_message.emit(f"Nueva salida ({KIND_LABELS[device_kind(n)]}): {pretty(n)}{extra}")
 
     def _current_device(self):
         choice = self.device.currentData() or DEFAULT_SOURCE
@@ -432,8 +434,7 @@ class RecordTab(QWidget):
             return
         off = int(self.rec_pair.currentData() or 0)
         chans = f"canales {off + 1}-{off + 2}" if dev.channels > 2 else ("estéreo" if dev.channels == 2 else "mono")
-        tag = "\U0001F39B " if dev.is_dj else ""
-        self.source_info.setText(f"Se grabará: {tag}{dev.output_name}  ·  "
+        self.source_info.setText(f"Se grabará: {pretty(dev.output_name)}  ·  "
                                  f"{dev.sample_rate} Hz  ·  {chans}  ·  float 32 bits")
         self.source_info.setStyleSheet("")
 

@@ -15,7 +15,7 @@ from typing import Optional
 
 from PySide6.QtGui import QBrush, QColor, QCursor, QDesktopServices
 from PySide6.QtCore import QDir, QMimeData, QModelIndex, Qt, QTimer, QUrl, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QFileSystemModel, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QComboBox, QAbstractItemView, QFileSystemModel, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMenu, QMessageBox, QPushButton, QSplitter, QTableWidget,
                                QTableWidgetItem, QTreeView, QVBoxLayout, QWidget, QFileDialog,
@@ -146,23 +146,23 @@ class LibraryPanel(QWidget):
         tree_box = QWidget()
         tl = QVBoxLayout(tree_box)
         tl.setContentsMargins(0, 0, 0, 0)
-        tl.addWidget(QLabel("EXPLORADOR DE ARCHIVOS"))
-        self.fs = QFileSystemModel(self)
-        self.fs.setRootPath("")
-        self.fs.setFilter(QDir.AllDirs | QDir.NoDotAndDotDot | QDir.Drives)
+        th = QHBoxLayout()
+        th.addWidget(QLabel("EXPLORADOR DE ARCHIVOS"), 1)
+        self.drive_combo = QComboBox()
+        self.drive_combo.setToolTip("Ir a una unidad: discos, memorias USB y discos externos conectados")
+        self.drive_combo.activated.connect(self._go_to_drive)
+        th.addWidget(self.drive_combo)
+        tl.addLayout(th)
         self.tree = QTreeView()
-        self.tree.setModel(self.fs)
-        for c in (1, 2, 3):
-            self.tree.hideColumn(c)
+        self._folder_timer = QTimer(self, singleShot=True, interval=250)
+        self._folder_timer.timeout.connect(self._show_current_folder)
+        self._build_fs_model()
         self.tree.setHeaderHidden(True)
         self.tree.setDragEnabled(True)
         self.tree.setDragDropMode(QAbstractItemView.DragOnly)
         self.tree.setCurrentIndex(self.fs.index(start_folder))
         self.tree.scrollTo(self.fs.index(start_folder))
         self.tree.expand(self.fs.index(start_folder))
-        self._folder_timer = QTimer(self, singleShot=True, interval=250)
-        self._folder_timer.timeout.connect(self._show_current_folder)
-        self.tree.selectionModel().currentChanged.connect(lambda *_: self._folder_timer.start())
         self.tree.clicked.connect(lambda *_: self.set_focus(self.FOCUS_TREE))
         tl.addWidget(self.tree)
         left.addWidget(tree_box)
@@ -694,3 +694,58 @@ class LibraryPanel(QWidget):
             it = self.tracks.item(r, 1)
             if it and it.data(Qt.UserRole) == path:
                 self.tracks.setItem(r, 4, QTableWidgetItem("\u25C6 " * n if n else ""))
+
+    # ------------------------------------------------------------------ unidades (USB, discos externos)
+    def _build_fs_model(self) -> None:
+        """(Re)crea el modelo del explorador: así aparecen las unidades conectadas después."""
+        old = getattr(self, "fs", None)
+        self.fs = QFileSystemModel(self)
+        self.fs.setRootPath("")
+        self.fs.setFilter(QDir.AllDirs | QDir.NoDotAndDotDot | QDir.Drives)
+        self.tree.setModel(self.fs)
+        for c in (1, 2, 3):
+            self.tree.hideColumn(c)
+        self.tree.selectionModel().currentChanged.connect(lambda *_: self._folder_timer.start())
+        if old is not None:
+            old.deleteLater()
+        self._fill_drives()
+
+    def _fill_drives(self) -> None:
+        from .device_watcher import mounted_drives
+        self.drive_combo.blockSignals(True)
+        self.drive_combo.clear()
+        self.drive_combo.addItem("Unidades\u2026", "")
+        for root, name in sorted(mounted_drives().items()):
+            label = name if root.rstrip("/\\") in name else f"{name} ({root.rstrip('/').rstrip(chr(92))})"
+            self.drive_combo.addItem("\U0001F4BE " + label, root)
+        self.drive_combo.blockSignals(False)
+
+    def _go_to_drive(self, i: int) -> None:
+        root = self.drive_combo.itemData(i)
+        if root:
+            idx = self.fs.index(root)
+            self.tree.setCurrentIndex(idx)
+            self.tree.scrollTo(idx)
+            self.tree.expand(idx)
+            self._show_folder(root)
+            self.set_focus(self.FOCUS_TREE)
+        self.drive_combo.setCurrentIndex(0)
+
+    def on_drives_changed(self, added: list, removed: list) -> None:
+        current = self.fs.filePath(self.tree.currentIndex()) if self.tree.currentIndex().isValid() else ""
+        self._build_fs_model()
+        gone = [r.split("|", 1)[1] for r in removed]
+        if current and not any(current.startswith(g) for g in gone) and Path(current).exists():
+            idx = self.fs.index(current)
+            self.tree.setCurrentIndex(idx)
+            self.tree.scrollTo(idx)
+        msgs = [f"Unidad conectada: {a.split('|', 1)[0]}" for a in added]
+        msgs += [f"Unidad desconectada: {r.split('|', 1)[0]}" for r in removed]
+        if added:
+            root = added[0].split("|", 1)[1]
+            self.drive_combo.setCurrentIndex(max(0, self.drive_combo.findData(root)))
+            msgs.append("elígela en «Unidades…» para ver su música")
+            self.drive_combo.setCurrentIndex(0)
+        if self.source[0] == "folder" and any(self.source[1].startswith(g) for g in gone):
+            self._show_folder(str(Path.home()))
+        self.status_message.emit(" · ".join(msgs))

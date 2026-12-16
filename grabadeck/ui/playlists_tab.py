@@ -291,6 +291,13 @@ class PlaylistsTab(QWidget):
         self.saved_label = QLabel("✔ Guardado automático")
         self.saved_label.setProperty("class", "muted")
         head.addWidget(self.saved_label)
+        self.out_btn = QPushButton("\U0001F50A Salida")
+        self.out_btn.setToolTip("Por dónde suenan las playlists y el Mix (la misma salida que en Reproducción).\n"
+                                "Clic para cambiarla: altavoces, audífonos, controlador, HDMI, Bluetooth…")
+        self.out_btn.setMaximumWidth(260)
+        self.out_btn.clicked.connect(self._output_menu)
+        head.addWidget(self.out_btn)
+        player.output_changed.connect(self._show_output)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Buscar en la playlist…")
         self.search.setClearButtonEnabled(True)
@@ -368,6 +375,35 @@ class PlaylistsTab(QWidget):
         if width:
             b.setFixedWidth(width)
         return b
+
+    # ------------------------------------------------------------------ salida de audio
+    def _show_output(self, text: str) -> None:
+        fm = self.out_btn.fontMetrics()
+        self.out_btn.setText(fm.elidedText(text, Qt.ElideRight, 230))
+        self.out_btn.setToolTip(f"Las playlists y el Mix suenan por: {text}\nClic para cambiar la salida de audio.")
+
+    def _output_menu(self) -> None:
+        from ..devices import pretty
+        from ..player.engine import default_output_name
+        P = self.player
+        menu = QMenu(self)
+        cur = P.engine.device_name
+        default = default_output_name()
+        act = menu.addAction(("\u2714 " if not cur else "    ") + "Predeterminada de Windows"
+                             + (f" (ahora: {pretty(default)})" if default else ""))
+        act.triggered.connect(lambda *_: P.select_output(""))
+        menu.addSeparator()
+        for i in range(P.out_combo.count()):
+            label = P.out_combo.itemData(i)
+            if not label:
+                continue
+            dev = P._outputs.get(label)
+            text = ("\u2714 " if label == cur else "    ") + (dev.display(show_api=False) if dev else P.out_combo.itemText(i))
+            a = menu.addAction(text)
+            a.triggered.connect(lambda *_, l=label: P.select_output(l))
+        menu.addSeparator()
+        menu.addAction("Buscar salidas de nuevo", lambda: P._refresh_outputs(announce=True))
+        menu.exec(self.out_btn.mapToGlobal(self.out_btn.rect().bottomLeft()))
 
     # ------------------------------------------------------------------ controles por panel
     def _build_transport(self, group: str, parent_layout) -> None:

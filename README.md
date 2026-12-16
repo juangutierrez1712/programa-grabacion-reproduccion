@@ -33,7 +33,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.5.2.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.5.3.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -221,6 +221,22 @@ BROWSE y LOAD actúan sobre la pestaña que esté visible:
 * **Biblioteca ▾**: exportar/importar listas en **M3U** (las abren VLC, Serato, rekordbox, etc.),
   guardar/restaurar una **copia de seguridad** completa (para pasar la biblioteca a otro PC) y abrir la
   carpeta de datos. Además, cada vez que se abre la app se guarda una copia automática (las últimas 20).
+
+### Salidas de audio y dispositivos que se conectan
+
+GrabaDeck vigila los dispositivos cada pocos segundos y avisa en la barra inferior:
+* **Audífonos en el jack**, parlantes **Bluetooth**, pantallas **HDMI**, tarjetas **USB** y el
+  **controlador DJ** aparecen en las listas de salida apenas se conectan, con un ícono según el tipo
+  (🎧 audífonos, 🎛 controlador, 🔊 altavoces, 🖥 HDMI, 📶 Bluetooth, 🔌 USB).
+* Con **«Predeterminada de Windows»** elegida, si Windows cambia la salida (por ejemplo, al enchufar
+  audífonos) los decks pasan a sonar por ahí solos, y las grabaciones toman ese audio.
+* «WASAPI», «MME», «DirectSound» y «WDM-KS» no son tipos de audífonos: son vías de Windows para la
+  misma salida. La lista muestra una entrada por salida (WASAPI, la recomendada); marca **Todas las
+  API** solo si necesitas otra vía.
+* En **Playlists**, el botón **🔊** del encabezado muestra por dónde suenan las listas y el Mix, y
+  permite cambiarlo sin ir a Reproducción.
+* **Memorias USB y discos externos**: aparecen en el explorador de Reproducción al conectarlos; el
+  selector **Unidades…** salta directo a ellas.
 
 ### Salida de audio (por dónde suena)
 

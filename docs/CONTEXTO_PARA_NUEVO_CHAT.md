@@ -57,8 +57,13 @@ salida por la tarjeta del DDJ, MIDI/LEDs reales y metadatos de Spotify/navegador
 * Ventanas de archivo: usar `ui/file_dialogs.py` (recuerda carpetas, flechas blancas, importar carpeta
   solo con audios). Al aceptar arrastres usar SIEMPRE Qt.CopyAction (con «mover» Windows borra el original).
 * Valores por defecto pedidos por el cliente: ganancia −12 dB al abrir; «Guardar como» en MP3.
+* Dispositivos: `ui/device_watcher.py` (vigilante único) avisa a Grabación, Reproducción y el explorador
+  (salidas por loopback WASAPI, unidades con QStorageInfo). «Predeterminada» = default WASAPI actual.
+  Tipos de salida e íconos en `devices.py`.
+* Ícono en barra de tareas: ventana con PNG (`_app_icon` en main.py) + AppUserModelID «GrabaDeck.App»
+  igual en main.py y en los accesos directos de installer.iss.
 * Grabaciones: cada sesión escribe `sesion-*.f32` + `.json` con sus canciones; al arrancar
   `find_recoverable_sessions()` ofrece recuperar lo no guardado.
 
 ## Estado
-Versión 0.5.2. Si el programa se cierra de golpe, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.
+Versión 0.5.3. Si el programa se cierra de golpe, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.

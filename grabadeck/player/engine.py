@@ -40,16 +40,37 @@ class OutputDevice:
 
     @property
     def is_default(self) -> bool:
-        try:
-            return sd is not None and self.index == sd.default.device[1]
-        except Exception:
-            return False
+        return self.index == default_output_index()
 
-    def display(self) -> str:
-        tag = "\U0001F39B " if self.is_dj else ""
+    def display(self, show_api: bool = True) -> str:
+        from ..devices import pretty
         api = self.api.replace("Windows ", "")
-        extra = f"{self.channels} canales" + (" · recomendado" if self.api == "Windows WASAPI" else "")
-        return f"{tag}{self.name}  [{api} · {extra}]"
+        extra = f"{self.channels} canales"
+        if self.is_default:
+            extra += " · predeterminada"
+        return f"{pretty(self.name)}  [{api} · {extra}]" if show_api else f"{pretty(self.name)}  ·  {extra}"
+
+
+def default_output_index():
+    """Salida predeterminada ACTUAL de Windows, preferiblemente en WASAPI (la que cambia sola
+    cuando se conectan audífonos, un parlante Bluetooth, etc.)."""
+    if sd is None:
+        return None
+    try:
+        for api in sd.query_hostapis():
+            if api["name"] == "Windows WASAPI" and api.get("default_output_device", -1) >= 0:
+                return api["default_output_device"]
+        return sd.default.device[1]
+    except Exception:
+        return None
+
+
+def default_output_name() -> str:
+    idx = default_output_index()
+    try:
+        return sd.query_devices(idx)["name"] if idx is not None and idx >= 0 else ""
+    except Exception:
+        return ""
 
 
 def refresh_devices() -> None:
@@ -106,7 +127,7 @@ class AudioEngine:
             return 48000
         try:
             idx = self._device_index(name)
-            info = sd.query_devices(idx if idx is not None else sd.default.device[1], "output")
+            info = sd.query_devices(idx if idx is not None else default_output_index(), "output")
             return int(info["default_samplerate"])
         except Exception:
             return 48000
@@ -124,6 +145,9 @@ class AudioEngine:
             return False
         self.error = ""
         dev = find_device(self.device_name)
+        if dev is None:     # «Predeterminada de Windows»: la que Windows tenga activa ahora mismo
+            idx = default_output_index()
+            dev = next((d for d in list_output_devices() if d.index == idx), None)
         index = dev.index if dev else None
         max_ch = dev.channels if dev else 2
         if self.channel_offset + 2 > max_ch:
@@ -195,3 +219,9 @@ class AudioEngine:
                 outdata[:, o:o + 2] = mix
         except Exception:
             outdata.fill(0)
+
+
+def active_output_name(engine: "AudioEngine") -> str:
+    """Nombre del dispositivo por el que está sonando el motor ahora."""
+    dev = find_device(engine.device_name)
+    return dev.name if dev else default_output_name()

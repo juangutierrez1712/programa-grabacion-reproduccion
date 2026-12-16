@@ -44,6 +44,14 @@ class MainWindow(QMainWindow):
             tab.status_message.connect(lambda m: self.statusBar().showMessage(m, 8000))
         self._fit_layout()
         self.player.start()
+        # vigilante común de dispositivos: audífonos, controlador, HDMI, Bluetooth, memorias USB
+        from .device_watcher import DeviceWatcher
+        rec = self.recorder.recorder
+        self.devices = DeviceWatcher(busy=lambda: rec.recording or rec.monitoring, parent=self)
+        self.devices.outputs_changed.connect(self.recorder._on_devices_listed)
+        self.devices.outputs_changed.connect(self.player.on_system_outputs_changed)
+        self.devices.drives_changed.connect(self.player.library.on_drives_changed)
+        self.devices.start()
 
     def current_page(self):
         return self._pages.get(self.tabs.currentWidget())

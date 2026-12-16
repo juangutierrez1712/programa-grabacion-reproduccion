@@ -30,6 +30,23 @@ def _install_crash_log() -> None:
     globals()["_crash_log_file"] = log   # mantener el archivo abierto
 
 
+def _app_icon() -> QIcon:
+    """Ícono de la ventana y de la barra de tareas. Se arma con PNG (Qt los lee siempre); el
+    .ico necesita un complemento que a veces no llega al ejecutable y Windows muestra un
+    ícono genérico."""
+    icon = QIcon()
+    folder = resource_path("assets")
+    for n in (16, 24, 32, 48, 64, 128):
+        f = folder / f"icon_{n}.png"
+        if f.exists():
+            icon.addFile(str(f))
+    for name in ("icon.png", "logo.png", "icon.ico"):
+        f = folder / name
+        if f.exists():
+            icon.addFile(str(f))
+    return icon
+
+
 def _load_spanish(app) -> None:
     """Textos de Qt en español («Buscar en», «Nombre», «Guardar», «Cancelar»…)."""
     from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
@@ -64,9 +81,7 @@ def main() -> int:
     app.setStyle("Fusion")
     app.setPalette(dark_palette())
     app.setStyleSheet(STYLESHEET)
-    icon = resource_path("assets", "icon.ico")
-    if icon.exists():
-        app.setWindowIcon(QIcon(str(icon)))
+    app.setWindowIcon(_app_icon())
     win = MainWindow(Settings())
     win.show()
     win.fit_to_screen()

@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton, QSlider, QSplitter,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton, QSlider, QSplitter,
                                QVBoxLayout, QWidget)
 
 from ..library.scanner import fmt_time, track_info
@@ -14,7 +14,8 @@ from ..midi.controller import MidiController, list_input_ports
 from ..midi.mapping import Mapping
 from ..player.autoplay import AutoPlay
 from ..player.decoder import WAVE_BINS_PER_S, analyze_waveform, decode, overview_peaks
-from ..player.engine import AudioEngine, find_device, list_output_devices, refresh_devices
+from ..player.engine import (AudioEngine, active_output_name, default_output_name, find_device,
+                              list_output_devices, refresh_devices)
 from ..settings import Settings
 from .deck_widget import DeckWidget
 from .library_panel import LibraryPanel
@@ -30,6 +31,7 @@ class _Loader(QObject):
 class PlayerTab(QWidget):
     status_message = Signal(str)
     now_playing_changed = Signal(int)
+    output_changed = Signal(str)          # salida activa (para mostrarla en otras pestañas)
     manage_playlists = Signal()
 
     def __init__(self, settings: Settings, parent=None):
@@ -107,6 +109,13 @@ class PlayerTab(QWidget):
         refresh_btn.setToolTip("Buscar dispositivos de audio de nuevo (después de conectar el controlador)")
         refresh_btn.clicked.connect(lambda: self._refresh_outputs(announce=True))
         out.addWidget(refresh_btn)
+        self.all_apis = QCheckBox("Todas las API")
+        self.all_apis.setToolTip("Muestra también las otras vías de Windows (MME, DirectSound, WDM-KS) para la\n"
+                                 "misma salida. Normalmente no hace falta: WASAPI es la recomendada.")
+        self.all_apis.setChecked(bool(settings.section("player").get("show_all_apis", False)))
+        self.all_apis.toggled.connect(lambda on: (self.settings.section("player").__setitem__("show_all_apis", on),
+                                                  self._fill_outputs()))
+        out.addWidget(self.all_apis)
         self.out_info = QLabel("")
         self.out_info.setProperty("class", "muted")
         out.addWidget(self.out_info)
@@ -425,16 +434,62 @@ class PlayerTab(QWidget):
 
     # ------------------------------------------------------------------ salida de audio
     def _fill_outputs(self) -> None:
+        from ..devices import pretty
+        show_all = self.all_apis.isChecked()
         self.out_combo.blockSignals(True)
         self.out_combo.clear()
-        self.out_combo.addItem("Predeterminada de Windows", "")
-        self._outputs = {d.label: d for d in list_output_devices()}
-        for d in self._outputs.values():
-            self.out_combo.addItem(d.display(), d.label)
+        devices = list_output_devices()
+        self._outputs = {d.label: d for d in devices}
+        default = default_output_name()
+        self.out_combo.addItem("\u27F3 Predeterminada de Windows" + (f"   (ahora: {pretty(default)})" if default else ""), "")
+        has_wasapi = any(d.api == "Windows WASAPI" for d in devices)
+        for d in devices:
+            # Una entrada por salida (WASAPI). Las demás API de Windows (MME, DirectSound, WDM-KS)
+            # son la MISMA salida por otra vía: solo se muestran con «Todas las API».
+            if has_wasapi and not show_all and d.api != "Windows WASAPI" and d.label != self.engine.device_name:
+                continue
+            self.out_combo.addItem(d.display(show_api=show_all or not has_wasapi), d.label)
         idx = self.out_combo.findData(self.engine.device_name)
         self.out_combo.setCurrentIndex(max(0, idx))
         self.out_combo.blockSignals(False)
         self._fill_pairs()
+
+    def select_output(self, label: str, offset: int = 0) -> None:
+        """Cambiar la salida desde otra pestaña (p. ej. el selector de Playlists)."""
+        if label and label not in self._outputs:
+            return
+        if self.out_combo.findData(label) < 0:
+            self.all_apis.setChecked(True)
+        self.out_combo.setCurrentIndex(max(0, self.out_combo.findData(label)))
+        self._fill_pairs()
+        self.pair_combo.setCurrentIndex(max(0, self.pair_combo.findData(offset)))
+        self._apply_output()
+
+    def on_system_outputs_changed(self, loopbacks) -> None:
+        """El vigilante detectó que se conectó/desconectó una salida o cambió la predeterminada."""
+        from ..devices import KIND_LABELS, device_kind, pretty
+        names = {d.name.replace(" [Loopback]", "") for d in loopbacks}
+        default = next((d.name.replace(" [Loopback]", "") for d in loopbacks if d.is_default), "")
+        prev = getattr(self, "_sys_outputs", None)
+        self._sys_outputs = (names, default)
+        if prev is None:
+            return                      # primera lectura al abrir el programa
+        prev_names, prev_default = prev
+        added, removed = names - prev_names, prev_names - names
+        if not added and not removed and default == prev_default:
+            return
+        self._refresh_outputs(announce=False)      # PortAudio solo ve los cambios si se relee
+        msgs = []
+        for n in sorted(added):
+            msgs.append(f"Nueva salida ({KIND_LABELS[device_kind(n)]}): {pretty(n)}")
+        for n in sorted(removed):
+            msgs.append(f"Se desconectó: {n}")
+        if not self.engine.device_name and default and default != prev_default:
+            msgs.append(f"los decks ahora suenan por {pretty(default)}")
+        elif added and self.engine.device_name:
+            msgs.append("para usarla, elígela en «Salida de audio»")
+        if msgs:
+            self.status_message.emit(" · ".join(msgs))
 
     def _fill_pairs(self) -> None:
         dev = self._outputs.get(self.out_combo.currentData() or "")
@@ -484,10 +539,13 @@ class PlayerTab(QWidget):
             self.status_message.emit(f"Se detectó la salida de audio «{dj[0].name}»: elígela en «Salida de audio» y pulsa Aplicar.")
 
     def _update_out_info(self) -> None:
+        from ..devices import pretty
         if self.engine.stream is None:
             self.out_info.setText("\u26A0 sin salida")
+            self.output_changed.emit("\u26A0 sin salida de audio")
         else:
             self.out_info.setText(f"{self.engine.sr} Hz · {self.engine.out_channels} canales")
+            self.output_changed.emit(pretty(active_output_name(self.engine)))
 
     # ------------------------------------------------------------------ MIDI
     def _refresh_ports(self) -> None:
