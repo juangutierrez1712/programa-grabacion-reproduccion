@@ -133,11 +133,23 @@ class AudioEngine:
             return 48000
 
     # ------------------------------------------------------------------ apertura
-    def _open(self, index, rate: int, channels: int) -> None:
+    BLOCK = 1024          # ~21 ms a 48 kHz: margen para que la interfaz nunca corte el audio
+    LATENCY = 0.05        # 50 ms: estable en portátiles y tarjetas USB (DDJ), respuesta inmediata al oído
+
+    def _open(self, index, rate: int, channels: int, extra=None) -> None:
         self.stream = sd.OutputStream(
-            samplerate=rate, channels=channels, dtype="float32", blocksize=512,
-            latency="low", device=index, callback=self._callback)
+            samplerate=rate, channels=channels, dtype="float32", blocksize=self.BLOCK,
+            latency=self.LATENCY, device=index, callback=self._callback, extra_settings=extra)
         self.stream.start()
+
+    @staticmethod
+    def _wasapi_auto_convert():
+        """WASAPI en modo compartido solo acepta el número de canales y la frecuencia del
+        dispositivo, salvo que se pida la conversión automática de Windows."""
+        try:
+            return sd.WasapiSettings(auto_convert=True)
+        except Exception:
+            return None
 
     def start(self) -> bool:
         if sd is None:
@@ -152,22 +164,34 @@ class AudioEngine:
         max_ch = dev.channels if dev else 2
         if self.channel_offset + 2 > max_ch:
             self.channel_offset = 0
-        channels = max(2, self.channel_offset + 2)
-        # 1) intentar a la frecuencia actual (no hay que remuestrear lo cargado)
-        # 2) si el dispositivo no la acepta, usar su frecuencia nativa
-        rates = [self.sr] + ([dev.sample_rate] if dev and dev.sample_rate != self.sr else [])
+        need = max(2, self.channel_offset + 2)
+        is_wasapi = dev is not None and dev.api == "Windows WASAPI"
+        auto = self._wasapi_auto_convert() if is_wasapi else None
+        # Orden de intentos (el primero que funcione):
+        #  1) todos los canales del dispositivo (p. ej. 4 en el DDJ) a la frecuencia actual, con conversión
+        #  2) lo mismo a la frecuencia propia del dispositivo (sin conversión)
+        #  3) solo los canales necesarios
+        dev_rate = dev.sample_rate if dev else self.sr
+        attempts = []
+        for ch in dict.fromkeys([max(max_ch, need), need]):
+            if auto is not None:
+                attempts.append((ch, self.sr, auto))
+            attempts.append((ch, dev_rate, None))
+            if dev_rate != self.sr:
+                attempts.append((ch, self.sr, None))
         last_exc = None
-        for rate in rates:
+        for ch, rate, extra in attempts:
             try:
-                self._open(index, rate, channels)
-                self.out_channels = channels
+                self._open(index, rate, ch, extra)
+                self.out_channels = ch
                 if rate != self.sr:
                     self._change_rate(rate)
                 return True
             except Exception as exc:
                 last_exc = exc
                 self.stream = None
-        self.error = f"No se pudo abrir la salida de audio «{self.device_name or 'predeterminada'}»: {last_exc}"
+        name = dev.name if dev else "predeterminada"
+        self.error = f"No se pudo abrir la salida de audio «{name}»: {last_exc}"
         return False
 
     def stop(self) -> None:

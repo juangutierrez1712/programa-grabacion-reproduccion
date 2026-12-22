@@ -35,12 +35,6 @@ def cache_dir() -> Path:
     return path
 
 
-def sessions_dir() -> Path:
-    path = cache_dir() / "sessions"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 def resource_path(*parts: str) -> Path:
     """Ruta a recursos empaquetados (funciona también dentro del .exe de PyInstaller)."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))

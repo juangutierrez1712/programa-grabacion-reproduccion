@@ -14,7 +14,6 @@ pyinstaller --noconfirm --clean --windowed --name GrabaDeck %TRANS% ^
   --icon "grabadeck\assets\icon.ico" ^
   --add-data "grabadeck\mappings;grabadeck\mappings" ^
   --add-data "grabadeck\assets;grabadeck\assets" ^
-  --collect-all winrt ^
   --collect-binaries soundfile --collect-binaries sounddevice ^
   --hidden-import rtmidi --hidden-import mido.backends.rtmidi ^
   main.py

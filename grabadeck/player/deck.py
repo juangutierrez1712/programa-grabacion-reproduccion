@@ -98,6 +98,9 @@ class Deck:
     # ------------------------------------------------------------------ transporte
     def play(self) -> None:
         if self.loaded:
+            # Si el jog o la onda estaban en pleno "scrubbing" (basta un roce del jog), se
+            # termina primero; si no, al terminar devolvería el deck a pausa y PLAY se perdería.
+            self._finish_scrub()
             if self.ended or self.pos >= len(self.audio) - 1:
                 self.pos = self.cue_point
             self.ended = False
@@ -105,13 +108,26 @@ class Deck:
             self._preview = None  # pulsar PLAY durante una vista previa la "fija"
 
     def pause(self) -> None:
+        self._finish_scrub()
+        self._preview = None
         self.playing = False
 
+    @property
+    def is_playing(self) -> bool:
+        """Estado que ve el usuario (durante un scrub, el que tenía antes de empezarlo)."""
+        return self.scrub_was_playing if self.scrubbing else self.playing
+
     def toggle_play(self) -> None:
-        if self.playing:
+        if self.is_playing:
             self.pause()
         else:
             self.play()
+
+    def _finish_scrub(self) -> None:
+        if self.scrubbing:
+            self.pos = self.scrub_target
+            self.scrubbing = False
+            self._scrub_rate = 0.0
 
     def seek(self, seconds: float) -> None:
         if self.loaded:
@@ -122,8 +138,7 @@ class Deck:
     def cue_press(self) -> None:
         if not self.loaded:
             return
-        if self.scrubbing:
-            self.scrub_end()
+        self._finish_scrub()
         if self.playing:
             self.playing = False
             self.pos = self.cue_point
@@ -149,23 +164,21 @@ class Deck:
             if self.hotcues[i] is None:   # crear el hot cue justo donde está el cabezal del scrub
                 self.hotcues[i] = self.scrub_target / self.sr
                 return "set"
-            self.scrub_end()
+            self._finish_scrub()
         if self.hotcues[i] is None:
             self.hotcues[i] = self.pos / self.sr
             return "set"
+        # Saltar y QUEDAR sonando desde ese punto (también si estaba en pausa). Antes, en pausa,
+        # solo sonaba mientras se mantenía el pad, y como los pads del DDJ envían «soltado» casi
+        # al instante, la canción parecía no arrancar.
         self.pos = self.hotcues[i] * self.sr
         self.ended = False
-        if not self.playing:
-            self._preview = f"hotcue{i}"
-            self._preview_return = self.pos
-            self.playing = True
+        self._preview = None
+        self.playing = True
         return "jump"
 
     def hotcue_release(self, i: int) -> None:
-        if self._preview == f"hotcue{i}":
-            self.playing = False
-            self.pos = self._preview_return
-            self._preview = None
+        """Soltar un hot cue no hace nada: la canción sigue sonando desde ese punto."""
 
     def hotcue_clear(self, i: int) -> None:
         if 0 <= i < N_HOTCUES:

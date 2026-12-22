@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -246,9 +247,22 @@ class PlayerTab(QWidget):
         self.hotplug.start()
 
     # ------------------------------------------------------------------ arranque / cierre
+    def _start_engine(self) -> bool:
+        """Abre la salida elegida; si falla, prueba la predeterminada de Windows para no
+        quedarse nunca sin sonido."""
+        if self.engine.start():
+            return True
+        err = self.engine.error
+        if self.engine.device_name:
+            self.engine.device_name, self.engine.channel_offset = "", 0
+            if self.engine.start():
+                self.status_message.emit(f"{err} — Se usa la salida predeterminada de Windows.")
+                return True
+        self.status_message.emit(err)
+        return False
+
     def start(self) -> None:
-        if not self.engine.start():
-            self.status_message.emit(self.engine.error)
+        self._start_engine()
         self._fill_outputs()
         self._update_out_info()
         self._refresh_ports()
@@ -528,8 +542,7 @@ class PlayerTab(QWidget):
         elif wanted:
             self.engine.device_name = wanted
             self.engine.channel_offset = int(self.settings.section("player").get("output_channel_offset", 0))
-        if not self.engine.start():
-            self.status_message.emit(self.engine.error)
+        self._start_engine()
         self._fill_outputs()
         self._update_out_info()
         dj = [d for d in self._outputs.values() if d.is_dj]
@@ -658,10 +671,16 @@ class PlayerTab(QWidget):
                 txt = f"{'AB'[d]}  sin pista"
             if self.mini_info[d].text() != txt:
                 self.mini_info[d].setText(txt)
-            self.mini_play[d].setText("\u275A\u275A" if dk.playing else "\u25B6")
-            set_lit(self.mini_play[d], dk.playing)
+            self.mini_play[d].setText("\u275A\u275A" if dk.is_playing else "\u25B6")
+            set_lit(self.mini_play[d], dk.is_playing)
 
     def _tick(self) -> None:
+        if self.engine.stream is None and any(d.is_playing for d in self.engine.decks):
+            now = time.monotonic()
+            if now - getattr(self, "_no_out_warned", 0) > 6:
+                self._no_out_warned = now
+                self.status_message.emit("\u26A0 No hay salida de audio abierta: elige una en «Salida de audio» "
+                                         "y pulsa Aplicar (o \u21BB para buscar de nuevo).")
         if self.mini.isVisible():
             self._update_mini()
         self._blink_count = (self._blink_count + 1) % 16
@@ -685,8 +704,8 @@ class PlayerTab(QWidget):
                         self._save_cues(i)
                     self._last_cues[i] = state
             if self.midi.is_connected():
-                self.midi.led("play", i, dk.playing or (dk.loaded and self._blink))
-                self.midi.led("cue", i, dk.loaded and not dk.playing and (dk.at_cue() or self._blink))
+                self.midi.led("play", i, dk.is_playing or (dk.loaded and self._blink))
+                self.midi.led("cue", i, dk.loaded and not dk.is_playing and (dk.at_cue() or self._blink))
                 for h in range(8):           # solo 1-8 tienen pad (y LED) en el controlador
                     self.midi.led("hotcue", i, dk.loaded and dk.hotcues[h] is not None, index=h)
                 self.midi.vu(i, min(1.0, dk.peak) if dk.playing else 0.0)

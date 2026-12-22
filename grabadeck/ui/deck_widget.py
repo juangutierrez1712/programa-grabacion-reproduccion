@@ -190,7 +190,7 @@ class DeckWidget(QWidget):
             self.time.setText("0:00")
             self.remain.setText("-0:00")
         # Brillo de botones (mismas reglas que los LEDs del controlador)
-        set_lit(self.play_btn, dk.playing or (dk.loaded and blink))
-        set_lit(self.cue_btn, dk.loaded and not dk.playing and (dk.at_cue() or blink))
+        set_lit(self.play_btn, dk.is_playing or (dk.loaded and blink))
+        set_lit(self.cue_btn, dk.loaded and not dk.is_playing and (dk.at_cue() or blink))
         for i, b in enumerate(self.pads):
             set_lit(b, dk.loaded and dk.hotcues[i] is not None)

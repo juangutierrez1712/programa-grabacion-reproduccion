@@ -2,7 +2,7 @@
 ; Compilar con build_installer.bat (o abrir este archivo en Inno Setup y pulsar Compile).
 
 #define MyAppName "GrabaDeck"
-#define MyAppVersion "0.5.3"
+#define MyAppVersion "0.6.0"
 #define MyAppPublisher "GrabaDeck"
 #define MyAppExeName "GrabaDeck.exe"
 

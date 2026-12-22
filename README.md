@@ -1,17 +1,15 @@
 # GrabaDeck
 
-Aplicación de escritorio para Windows con dos secciones:
+Reproductor de escritorio para Windows con dos pestañas:
 
-* **Grabación**: graba *solo* el audio del sistema (WASAPI loopback), sin pérdida de calidad,
-  y **detiene la grabación automáticamente cuando termina la canción**. Cada canción se guarda
-  como **WAV** (sin pérdida) o **MP3** (320 kbps). Botón **DETENER** para parar a mano.
-* **Playlists**: pestaña propia para crear, renombrar, duplicar, ordenar y reproducir listas, con
-  reproducción continua, bucle, salto a la siguiente playlist y aleatorio. Menú **⋮** por canción.
-* **Reproducción**: dos decks con CUE y **16 HOT CUEs** (1-8 también desde el controlador), waveform con zoom y **audio scrubbing**,
-  explorador de archivos y control con un **controlador Pioneer DJ (DDJ-FLX4 / DDJ-400)**:
-  botones que se iluminan, perilla BROWSE para navegar listas y carpetas, botones LOAD y pads.
+* **Reproducción**: dos decks con CUE y **16 HOT CUEs** (1-8 también desde el controlador), waveform
+  con zoom y **audio scrubbing**, explorador de archivos (incluye memorias USB) y control con un
+  **controlador Pioneer DJ (DDJ-FLX4 / DDJ-400)**: botones que se iluminan, perilla BROWSE, LOAD y pads.
+* **Playlists**: listas propias (guardadas automáticamente), panel **Mix** temporal, reproducción en
+  orden con bucle canción / lista / sistema, y menú **⋮** por canción.
 
-> Hecho en Python 3.10+ con PySide6 (Qt). Licencia del código: la que elijas para tu repositorio.
+> La **grabación** del audio del sistema se separó en un programa independiente (desde la versión 0.6.0).
+> Hecho en Python 3.12 con PySide6 (Qt).
 
 ---
 
@@ -33,7 +31,7 @@ python main.py
 ### Crear el ejecutable `.exe` y el instalador para el cliente
 
 * **`build_exe.bat`** → `dist\GrabaDeck\GrabaDeck.exe` (carpeta portable, ya con el logo).
-* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.5.3.exe`: un solo archivo para enviar al
+* **`build_installer.bat`** → `instalador\GrabaDeck-Setup-0.6.0.exe`: un solo archivo para enviar al
   cliente, con accesos directos en el menú Inicio y (opcional) el escritorio, y desinstalador.
   Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php), gratis: `winget install JRSoftware.InnoSetup`.
   La versión del instalador se cambia en `installer.iss` (`MyAppVersion`).
@@ -48,79 +46,7 @@ El logo está en `grabadeck/assets/` (`icon.ico`, `icon.png`, `logo.png`); se re
 
 ---
 
-## 2. Grabación
-
-1. En **Grabar lo que suena por** elige la salida de audio:
-   * **⟳ Salida predeterminada de Windows**: se resuelve al pulsar GRABAR, así funciona igual con el
-     portátil solo o con el controlador conectado (recomendado).
-   * **🔗 La misma salida que Reproducción**: graba lo que suena por la salida elegida en Reproducción.
-   * Un dispositivo concreto (los del controlador llevan 🎛). En dispositivos de 4 canales elige en
-     **Canales** el par a grabar: en los Pioneer **1-2 = MASTER**, 3-4 = AUDÍFONOS.
-
-   La lista se actualiza sola cada pocos segundos: al conectar el controlador aparece y se avisa; si la
-   salida elegida se desconecta, se vuelve a la predeterminada. Debajo se ve exactamente qué se va a
-   grabar (dispositivo, Hz y canales). Si durante la grabación no llega audio por esa salida, aparece
-   un aviso en amarillo; si el dispositivo se desconecta, la grabación se detiene y conserva lo grabado.
-2. Pulsa **GRABAR** y dale *play* a la música (Spotify, YouTube, etc.). El silencio previo se recorta.
-3. Cuando la canción termina, la grabación se detiene sola y aparece en *Canciones grabadas*.
-   El botón **💾 GUARDAR COMO…** se ilumina: ábrelo, elige carpeta, nombre y tipo. **MP3 es el formato
-   por defecto**; WAV queda como segunda opción en «Archivos de tipo».
-   Cada fila tiene también su propio *Guardar como…* y 📂 para ver el archivo guardado en el Explorador.
-   (O activa *Guardar automáticamente* para que se guarde sin preguntar.)
-4. **DETENER** corta en cualquier momento (se recorta el silencio final).
-
-### Nivel y ganancia de grabación
-
-El recuadro **Nivel de grabación** funciona como el medidor de Audacity:
-* Barras L/R con escala en dBFS (−60 a 0), marca de pico retenido y línea azul del umbral de silencio.
-* **Pico** actual de cada canal y **Máximo** alcanzado (amarillo desde −3 dB, rojo en 0 dB).
-* **CLIP**: se enciende en rojo si la señal llegó a 0 dBFS (saturación). Clic para reiniciarlo.
-* **🎚 Ganancia** de −24 a +12 dB. **Siempre empieza en −12 dB** (el botón **−12 dB** la restablece). Se puede mover
-  durante la grabación y se aplica en float 32 bits, sin degradar la calidad. El detector de fin de
-  canción analiza la señal original, así que la ganancia no cambia cuándo corta.
-* **👂 Monitorear**: muestra el nivel sin grabar, para ajustar antes de empezar.
-* **Ajustar al máximo**: calcula la ganancia para que el pico más alto medido quede en −1 dBFS.
-
-Nivel recomendado: picos entre −6 y −1 dBFS. Si la saturación ya viene de la app que reproduce
-(su volumen está demasiado alto), bajar la ganancia aquí no la quita: baja el volumen en esa app.
-
-**Seguir grabando** (casilla): en vez de parar, cada canción siguiente queda como un archivo
-distinto. Ideal para grabar una lista completa.
-
-**🧪 Probar con archivo…** (junto a «Canciones grabadas») simula la captura con un archivo (a 1x, 4x o 10x) para probar y ajustar
-la detección sin reproducir nada. Si en una grabación no se detecta ninguna canción, igual queda en la
-lista como «Sin canción detectada», para guardarla o descartarla.
-
-**Nada se pierde si el programa se cierra de golpe**: el audio se graba directamente al disco y cada
-canción detectada se anota al momento. Al volver a abrir el programa aparece «Recuperar grabaciones»
-con todo lo que no se había guardado (incluido lo que se estaba grabando en ese instante). Si ocurre
-un cierre inesperado, el motivo queda en `%APPDATA%\GrabaDeck\crash.log`.
-
-### Calidad
-
-Se captura en el formato del mezclador de Windows (normalmente **float 32 bits, 48 kHz**) sin
-remuestrear. El WAV "32 bits float" es idéntico, bit a bit, a lo capturado. El MP3 siempre
-comprime con pérdida (inherente al formato). Consejo: deja el volumen de la app reproductora al
-100 % y quita ecualizadores/"mejoras de audio" de Windows si quieres la señal original.
-
-### ¿Cómo sabe que terminó la canción?
-
-Ver **[docs/DETECCION_FIN_DE_CANCION.md](docs/DETECCION_FIN_DE_CANCION.md)**. Resumen:
-
-| Situación | Cómo se resuelve |
-|---|---|
-| Silencio entre canciones | Silencio sostenido ≥ *Silencio para cortar* (2 s) y la canción dura ≥ *Duración mínima* |
-| Silencio **intencional** dentro de la canción | Si Windows informa que a la pista le quedan segundos, el silencio **no** corta (hasta *Silencio intencional máx.*). Sin metadatos: sube *Silencio para cortar* |
-| Lista **sin pausa** (gapless) / pausa muy corta | Windows informa el **cambio de título** → corte en el punto de menor energía cerca del cambio |
-| Sin metadatos y sin pausa | Opción experimental *Detectar transiciones casi sin silencio* (puede cortar en pausas dramáticas) |
-| Pulsas GRABAR al final de otra canción | Ese trozo (< duración mínima) se marca como *fragmento* y la grabación continúa con la siguiente |
-
-Los metadatos provienen de los *System Media Transport Controls* de Windows (los que ves en el
-panel de volumen): Spotify, Chrome/Edge, Firefox, el Reproductor de Windows, Tidal, Deezer, etc.
-
----
-
-## 3. Reproducción y controlador
+## 2. Reproducción y controlador
 
 * **Explorador** (carpetas del equipo), **Listas de reproducción** (crear, renombrar, eliminar,
   agregar pistas arrastrando, ordenar ▲▼, quitar) y **tabla de pistas** con búsqueda.
@@ -166,7 +92,7 @@ bajo), **verde/amarillo = medios**, **azul = agudos**.
   la añade a esa playlist; en el panel central, a la playlist abierta; en el Mix, al Mix. Las
   carpetas se añaden con todas sus canciones. Los archivos originales nunca se mueven ni se borran.
 * Las ventanas para elegir archivos **recuerdan la última carpeta** usada (música, importar, guardar
-  grabaciones…) y tienen flechas de navegación blancas.
+  listas…) y tienen flechas de navegación blancas.
 * Cada panel (la playlist del centro y el Mix) tiene **sus propios controles**, que solo manejan la
   música de ese panel: **▶ Reproducir** (en Deck A o B), **⏮ anterior**, **⏯ pausar/reanudar** y
   **⏭ siguiente**. Por ejemplo, ⏯ del centro nunca pausa el Mix, y Reproducir del centro siempre
@@ -229,7 +155,7 @@ GrabaDeck vigila los dispositivos cada pocos segundos y avisa en la barra inferi
   **controlador DJ** aparecen en las listas de salida apenas se conectan, con un ícono según el tipo
   (🎧 audífonos, 🎛 controlador, 🔊 altavoces, 🖥 HDMI, 📶 Bluetooth, 🔌 USB).
 * Con **«Predeterminada de Windows»** elegida, si Windows cambia la salida (por ejemplo, al enchufar
-  audífonos) los decks pasan a sonar por ahí solos, y las grabaciones toman ese audio.
+  audífonos) los decks pasan a sonar por ahí solos.
 * «WASAPI», «MME», «DirectSound» y «WDM-KS» no son tipos de audífonos: son vías de Windows para la
   misma salida. La lista muestra una entrada por salida (WASAPI, la recomendada); marca **Todas las
   API** solo si necesitas otra vía.
@@ -246,6 +172,12 @@ Para que suene por las salidas del controlador (MASTER, BOOTH, audífonos) elige
 Pioneer normalmente **1-2 = MASTER** y **3-4 = AUDÍFONOS**. La elección se guarda. Si conectas el
 controlador con la app abierta, pulsa **↻** (o espera: se busca solo al detectar el controlador).
 Si el dispositivo elegido se desconecta, la app vuelve a la salida predeterminada de Windows.
+Si la salida elegida no se puede abrir al iniciar, se usa la predeterminada y se avisa; si un deck
+suena sin ninguna salida abierta, la barra inferior lo indica.
+
+La salida se abre con todos los canales del dispositivo (4 en el DDJ-400) y con la conversión
+automática de Windows (WASAPI), así funciona aunque el controlador trabaje a 44,1 kHz y el portátil
+a 48 kHz.
 
 ### Pioneer DDJ-FLX4 / DDJ-400
 
@@ -256,7 +188,7 @@ Se conecta solo al enchufarlo (también lo detecta si lo conectas con la app abi
 |---|---|
 | PLAY/PAUSE | Reproducir / pausar (LED: fijo sonando, parpadea en pausa) |
 | CUE | En pausa: fija el CUE y previsualiza mientras lo mantienes. Sonando: vuelve al CUE |
-| Pads en modo **HOT CUE** | Pad vacío: crea el hot cue. Pad con hot cue: salta a ese punto (en pausa, suena mientras lo mantienes) |
+| Pads en modo **HOT CUE** | Pad vacío: crea el hot cue. Pad con hot cue: salta a ese punto y la canción **sigue sonando** desde ahí (también si estaba en pausa) |
 | SHIFT + pad | Borra el hot cue |
 | Perilla BROWSE (girar) | Mueve la selección en el panel con borde verde |
 | BROWSE (pulsar) | Entrar: carpeta/lista → muestra sus pistas y pasa a la tabla; desde la tabla vuelve |
@@ -273,38 +205,32 @@ control, y se guarda como mapeo personal. Detalles en **[docs/CONTROLADOR_MIDI.m
 
 ---
 
-## 4. Estructura del proyecto
+## 3. Estructura del proyecto
 
 ```
-main.py                      punto de entrada
+main.py                      punto de entrada (tema, ícono, español, registro de cierres)
 grabadeck/
-  recording/
-    capture.py               WASAPI loopback (PyAudioWPatch) + fuente de prueba
-    detector.py              detector de fin de canción (puro, con pruebas)
-    media_session.py         título/tiempo de Windows (SMTC, pywinrt)
-    recorder.py              hilo de grabación, archivo de sesión y segmentos
-    exporter.py              WAV / MP3 (LAME) + etiquetas
-  player/                    decodificación, deck (cue, hot cues, jog) y motor de mezcla
+  player/                    decodificación, deck (cue, hot cues, jog, scrubbing), motor de mezcla, cola
   library/                   listas de reproducción y cues (JSON en %APPDATA%\GrabaDeck)
   midi/                      mapeo JSON + controlador (entradas y LEDs)
   mappings/                  pioneer_ddj_flx4_400.json
-  ui/                        interfaz (PySide6)
-tests/test_detector.py       pruebas del detector con audio sintético
-tools/                       monitor MIDI y generador del mapeo
+  devices.py                 tipos de salida de audio (audífonos, DJ, HDMI…)
+  ui/                        interfaz (PySide6): reproducción, playlists, diálogos, vigilante de dispositivos
+tests/test_autoplay.py       pruebas de la reproducción continua
+tools/                       monitor MIDI, generador del mapeo y del ícono
 ```
 
-Datos del usuario: `%APPDATA%\GrabaDeck` (ajustes, listas, cues, mapeos personales).
-Sesiones temporales de grabación: `%LOCALAPPDATA%\GrabaDeck\sessions` (se borran al cerrar;
-la sesión ocupa ~1,4 GB por hora a 48 kHz estéreo float).
+Datos del usuario: `%APPDATA%\GrabaDeck` (ajustes, listas, cues, mapeos personales, copias de seguridad
+y `crash.log`).
 
 Pruebas: `pip install -r requirements-dev.txt` y `pytest`.
 
 ---
 
-## 5. Créditos y referencias
+## 4. Créditos y referencias
 
 * Números MIDI del DDJ-FLX4/DDJ-400 verificados con los mapeos públicos de **Mixxx**
   (`res/controllers/Pioneer-DDJ-FLX4.midi.xml`, `Pioneer-DDJ-400.midi.xml`) y la
   *MIDI Message List* de Pioneer DJ. No se copió código de Mixxx (GPL): solo los números de los mensajes.
-* Captura: [PyAudioWPatch](https://github.com/s0d3s/PyAudioWPatch) · MP3: [lameenc](https://github.com/chrisstaite/lameenc) ·
-  Metadatos: [pywinrt](https://github.com/pywinrt/pywinrt) · MIDI: [mido](https://github.com/mido/mido) + python-rtmidi.
+* Audio: [sounddevice](https://github.com/spatialaudio/python-sounddevice) (PortAudio) y soundfile ·
+  MIDI: [mido](https://github.com/mido/mido) + python-rtmidi.
